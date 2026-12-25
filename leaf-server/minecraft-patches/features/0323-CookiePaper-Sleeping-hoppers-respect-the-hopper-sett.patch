@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:36:59 +0200
+Subject: [PATCH] CookiePaper - Sleeping hoppers respect the hopper settings of
+ spigot.yml
+
+The Lithium hopper code hard-codes a cooldown of 8 ticks and one item. It is now used only when hopper-transfer, hopper-check and
+hopper-amount have their default values, otherwise hoppers run Paper's code.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+index ed662a05a723c760f289599d86d234d60c9ca641..7f679cd6fabaad1380637366ea415ea67f2d1823 100644
+--- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+@@ -210,6 +210,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         if (org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled
+             && !entity.isOnCooldown()
+             && !entity.isSleeping()
++            && usesLithiumHoppers(level) // CookiePaper - keep the configured hopper settings
+             && !state.getValue(HopperBlock.ENABLED)) {
+             entity.lithium$startSleeping();
+         }
+@@ -487,14 +488,14 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+     // Paper end - Perf: Optimize Hoppers
+ 
+     private static boolean ejectItems(final Level level, final BlockPos blockPos, final HopperBlockEntity self) {
+-        Container container = org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled ? self.getInsertInventory(level) : getAttachedContainer(level, blockPos, self); // Leaves - Lithium Sleeping Block Entity
++        Container container = usesLithiumHoppers(level) ? self.getInsertInventory(level) : getAttachedContainer(level, blockPos, self); // Leaves - Lithium Sleeping Block Entity
+         if (container == null) {
+             return false;
+         }
+ 
+         Direction direction = self.facing.getOpposite();
+         // Leaves start - Lithium Sleeping Block Entity
+-        if (org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled) {
++        if (usesLithiumHoppers(level)) {
+             Boolean res = lithiumInsert(level, blockPos, self, container);
+             if (res != null) {
+                 return res;
+@@ -587,12 +588,12 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+     public static boolean suckInItems(final Level level, final Hopper hopper) {
+         BlockPos blockPos = BlockPos.containing(hopper.getLevelX(), hopper.getLevelY() + 1.0, hopper.getLevelZ());
+         BlockState blockState = level.getBlockState(blockPos);
+-        Container container = org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled ? getExtractInventory(level, hopper, blockPos, blockState) : getSourceContainer(level, hopper, blockPos, blockState); // Leaves - Lithium Sleeping Block Entity
++        Container container = usesLithiumHoppers(level) ? getExtractInventory(level, hopper, blockPos, blockState) : getSourceContainer(level, hopper, blockPos, blockState); // Leaves - Lithium Sleeping Block Entity
+         if (container != null) {
+             Direction direction = Direction.DOWN;
+             setSkipPullModeEventFire(shouldSkipHopperEvents()); // Paper - Perf: Optimize Hoppers // Leaf - SparklyPaper - parallel world ticking - per world hopper flags
+             // Leaves start - Lithium Sleeping Block Entity
+-            if (org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled) {
++            if (usesLithiumHoppers(level)) {
+                 Boolean res = lithiumExtract(level, hopper, container);
+                 if (res != null) {
+                     return res;
+@@ -614,7 +615,7 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+                 && blockState.isCollisionShapeFullBlock(level, blockPos)
+                 && !blockState.is(BlockTags.DOES_NOT_BLOCK_HOPPERS);
+             if (!isBlocked) {
+-                for (ItemEntity entity : org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled ? lithiumGetInputItemEntities(level, hopper) : getItemsAtAndAbove(level, hopper)) { // Leaves - Lithium Sleeping Block Entity
++                for (ItemEntity entity : usesLithiumHoppers(level) ? lithiumGetInputItemEntities(level, hopper) : getItemsAtAndAbove(level, hopper)) { // Leaves - Lithium Sleeping Block Entity
+                     if (addItem(hopper, entity)) {
+                         return true;
+                     }
+@@ -948,7 +949,19 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+ 
+     private boolean shouldCheckSleep;
+ 
++    // CookiePaper start - keep the configured hopper settings
++    /**
++     * The Lithium code always moves one item, gives a receiving hopper a cooldown of 8 ticks and wakes it as soon as an item arrives.
++     * That is the same as Paper only with the default hopper-transfer, hopper-check and hopper-amount of spigot.yml.
++     */
++    private static boolean usesLithiumHoppers(final Level level) {
++        return org.dreeam.leaf.config.modules.opt.SleepingBlockEntity.enabled
++            && level.spigotConfig.hopperTransfer == 8 && level.spigotConfig.hopperCheck <= 1 && level.spigotConfig.hopperAmount == 1;
++    }
++    // CookiePaper end - keep the configured hopper settings
++
+     private void checkSleepingConditions() {
++        if (this.getLevel() != null && !usesLithiumHoppers(this.getLevel())) return; // CookiePaper - keep the configured hopper settings
+         if (this.cooldownTime > 0 || this.getLevel() == null || skipNextSleepCheckAfterCooldown) {
+             return;
+         }

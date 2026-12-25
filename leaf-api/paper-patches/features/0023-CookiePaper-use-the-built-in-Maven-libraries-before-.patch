@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:00:51 +0200
+Subject: [PATCH] CookiePaper: use the built-in Maven libraries before
+ downloading
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/loader/library/impl/MavenLibraryResolver.java b/src/main/java/io/papermc/paper/plugin/loader/library/impl/MavenLibraryResolver.java
+index 024ac91c7ba07675a2cce3a1a3254f01aead8ab0..dacda55675acf7d768374f24884a092da1bcd3ed 100644
+--- a/src/main/java/io/papermc/paper/plugin/loader/library/impl/MavenLibraryResolver.java
++++ b/src/main/java/io/papermc/paper/plugin/loader/library/impl/MavenLibraryResolver.java
+@@ -100,6 +100,7 @@ public class MavenLibraryResolver implements ClassPathLibrary {
+         this.session.setSystemProperties(System.getProperties());
+         this.session.setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL);
+         this.session.setLocalRepositoryManager(this.repository.newLocalRepositoryManager(this.session, new LocalRepository("libraries")));
++        this.session.setWorkspaceReader(com.cookieffa.cookiepaper.BuiltInLibraries.WORKSPACE); // CookiePaper - use the built-in libraries before downloading
+         this.session.setTransferListener(new AbstractTransferListener() {
+             @Override
+             public void transferInitiated(final TransferEvent event) {
+diff --git a/src/main/java/org/bukkit/plugin/java/LibraryLoader.java b/src/main/java/org/bukkit/plugin/java/LibraryLoader.java
+index 1d2f29cf746cf2bcf7db74a3b0ad516fd52995da..8f183ef0e822fc8da916dd6f540fd3db16af06e2 100644
+--- a/src/main/java/org/bukkit/plugin/java/LibraryLoader.java
++++ b/src/main/java/org/bukkit/plugin/java/LibraryLoader.java
+@@ -66,6 +66,7 @@ public class LibraryLoader {
+         session.setSystemProperties(System.getProperties()); // Paper - paper plugins, backport system properties fix for transitive dependency parsing, see #10116
+         session.setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL);
+         session.setLocalRepositoryManager(repository.newLocalRepositoryManager(session, new LocalRepository("libraries")));
++        session.setWorkspaceReader(com.cookieffa.cookiepaper.BuiltInLibraries.WORKSPACE); // CookiePaper - use the built-in libraries before downloading
+         session.setTransferListener(new AbstractTransferListener() {
+             @Override
+             public void transferStarted(@NotNull TransferEvent event) {

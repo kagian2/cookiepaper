@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:00:52 +0200
+Subject: [PATCH] CookiePaper: read the built-in library settings before any
+ plugin
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java b/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java
+index 01611e8a327aaa28ba927584153438e28d5b6a75..489fed036cdf6e64545d8203cb52c9d695d7c2df 100644
+--- a/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java
++++ b/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java
+@@ -97,6 +97,7 @@ public class PluginInitializerManager {
+ 
+     public static void load(OptionSet optionSet) throws Exception {
+         LOGGER.info("Initializing plugins...");
++        com.cookieffa.cookiepaper.BundledPlugins.init(); // CookiePaper - Built-in libraries
+         // We have to load the bukkit configuration inorder to get the update folder location.
+         io.papermc.paper.plugin.PluginInitializerManager pluginSystem = io.papermc.paper.plugin.PluginInitializerManager.init(optionSet);
+ 

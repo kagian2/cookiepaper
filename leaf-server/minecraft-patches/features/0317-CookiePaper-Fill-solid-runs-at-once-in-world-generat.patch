@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:24:25 +0200
+Subject: [PATCH] CookiePaper - Fill solid runs at once in world generation
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/chunk/LevelChunkSection.java b/net/minecraft/world/level/chunk/LevelChunkSection.java
+index bfdf30d94c842f77a44922b87c1f4c67d2f9668b..e07c48ed884d508b3b29359d021d1101dd9c7faa 100644
+--- a/net/minecraft/world/level/chunk/LevelChunkSection.java
++++ b/net/minecraft/world/level/chunk/LevelChunkSection.java
+@@ -169,6 +169,20 @@ public class LevelChunkSection implements ca.spottedleaf.moonrise.patches.block_
+         return previous;
+     }
+ 
++    // CookiePaper start - fill the solid part of a column at once in world generation
++    /** Whether a block changes no other counter than the number of blocks that are not air. */
++    public static boolean cookie$isPlain(final BlockState state) {
++        return !state.isAir() && !state.isRandomlyTicking() && state.getFluidState().isEmpty()
++            && !ca.spottedleaf.moonrise.patches.collisions.CollisionUtil.isSpecialCollidingBlock(state);
++    }
++
++    /** Only for a plain state, and only where there was air before. */
++    public void cookie$fillAir(final int x, final int fromY, final int toY, final int z, final BlockState state) {
++        this.states.cookie$setColumn(x, fromY, toY, z, state);
++        this.nonEmptyBlockCount += (short)(toY - fromY + 1);
++    }
++    // CookiePaper end
++
+     public boolean hasOnlyAir() {
+         return this.nonEmptyBlockCount == 0;
+     }
+diff --git a/net/minecraft/world/level/chunk/PalettedContainer.java b/net/minecraft/world/level/chunk/PalettedContainer.java
+index ca997efff60e33e44779766730c88ab731654fe9..e7c3651ace8ec99efb36647cf88d99e8a86a0c2e 100644
+--- a/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -232,6 +232,16 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         }
+     }
+ 
++    // CookiePaper start - set part of a column of a section that only one thread uses (world generation)
++    public void cookie$setColumn(final int x, final int fromY, final int toY, final int z, final T value) {
++        final int id = this.data.palette.idFor(value, this);
++        final BitStorage storage = this.data.storage;
++        for (int y = fromY; y <= toY; y++) {
++            storage.set(this.strategy.getIndex(x, y, z), id);
++        }
++    }
++    // CookiePaper end
++
+     public void set(final int index, final T value) { // Paper - optimise chunk generation - public
+         int id = this.data.palette.idFor(value, this);
+         this.data.storage.set(index, id);
+diff --git a/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java b/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+index 9c82e9552c4c23ea080332c4c6f948b18810a12a..a86920bdc8b8f60bd9ce32d5dad58936140b4365 100644
+--- a/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
++++ b/net/minecraft/world/level/levelgen/NoiseBasedChunkGenerator.java
+@@ -276,7 +276,7 @@ public final class NoiseBasedChunkGenerator extends ChunkGenerator {
+ 
+             if (!mask.isEmpty()) {
+                 try (Zone var27 = Profiler.get().zone("applyCarvingMask")) {
+-                    BiomeManager correctBiomeManager = biomeManager.withDifferentSource(biomeResolver);
++                    BiomeManager correctBiomeManager = biomeManager.withDifferentSource(biomeResolver).cookie$cachedForChunk(pos, chunk.getHeightAccessorForGeneration()); // CookiePaper - cache noise biomes
+                     this.applyCarvingMask(
+                         chunk, mask, randomState, materialRule, context, noiseChunk, correctBiomeManager::getBiome, blender.getCarvingFilter()
+                     );
+@@ -445,27 +445,67 @@ public final class NoiseBasedChunkGenerator extends ChunkGenerator {
+         DensityVolume volume = noiseChunk.volume();
+         DensitySampler.Bound finalDensity = noiseChunk.cachingSamplers().get(this.settings.value().noiseRouter().finalDensity());
+ 
++        // CookiePaper start - fill solid runs at once, and only touch the heightmaps where they can change
++        final BlockState defaultBlock = this.settings.value().defaultBlock();
++        final boolean fillRuns = volume.stepBlockY() == 1
++            && !SharedConstants.DEBUG_AQUIFERS
++            && LevelChunkSection.cookie$isPlain(defaultBlock)
++            && oceanFloor.isOpaque().test(defaultBlock)
++            && worldSurface.isOpaque().test(defaultBlock);
++        final LevelChunkSection[] sections = chunk.getSections();
++        final boolean[] wasAir = new boolean[sections.length];
++        for (int i = 0; i < sections.length; i++) {
++            wasAir[i] = sections[i].hasOnlyAir();
++        }
++        // CookiePaper end
++
+         try (ScopedDensityBuffer densityBuffer = finalDensity.sampleVolume(volume)) {
++            final float[] densities = densityBuffer.values; // CookiePaper
+             for (int z = 0; z < volume.sizeZ(); z++) {
+                 int blockZ = volume.blockZ(z);
+ 
+                 for (int x = 0; x < volume.sizeX(); x++) {
+                     int blockX = volume.blockX(x);
++                    // CookiePaper start - Heightmap#update does nothing 2 or more blocks below the first free block
++                    final int columnIndex = volume.indexUnchecked(x, 0, z);
++                    int heightmapsDoneBelow = Math.min(oceanFloor.getFirstAvailable(x, z), worldSurface.getFirstAvailable(x, z)) - 2;
++                    // CookiePaper end
+ 
+                     for (int y = volume.sizeY() - 1; y >= 0; y--) {
+                         int blockY = volume.blockY(y);
+-                        LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(blockY));
+-                        float density = densityBuffer.get(volume.indexUnchecked(x, y, z));
++                        // CookiePaper start - fill solid runs at once
++                        final int sectionIndex = chunk.getSectionIndex(blockY);
++                        LevelChunkSection section = sections[sectionIndex];
++                        float density = densities[columnIndex + y];
++                        if (fillRuns && density > 0.0F && wasAir[sectionIndex]) {
++                            final int lowestY = Math.max(0, y - (blockY & 15));
++                            int endY = y;
++                            while (endY > lowestY && densities[columnIndex + endY - 1] > 0.0F) {
++                                endY--;
++                            }
++                            section.cookie$fillAir(x, volume.blockY(endY) & 15, blockY & 15, z, defaultBlock);
++                            for (int solidY = blockY; solidY >= volume.blockY(endY) && solidY > heightmapsDoneBelow; solidY--) {
++                                if (oceanFloor.update(x, solidY, z, defaultBlock) | worldSurface.update(x, solidY, z, defaultBlock)) {
++                                    heightmapsDoneBelow = Math.min(oceanFloor.getFirstAvailable(x, z), worldSurface.getFirstAvailable(x, z)) - 2;
++                                }
++                            }
++                            y = endY;
++                            continue;
++                        }
++                        // CookiePaper end
+                         BlockState state = aquifer.computeSubstance(blockX, blockY, blockZ, density);
+                         if (state == null) {
+-                            state = this.settings.value().defaultBlock();
++                            state = defaultBlock; // CookiePaper
+                         }
+ 
+                         state = this.debugPreliminarySurfaceLevel(noiseChunk, blockX, blockY, blockZ, state);
+                         if (state != AIR) {
+                             section.setBlockState(x, SectionPos.sectionRelative(blockY), z, state, false);
+-                            oceanFloor.update(x, blockY, z, state);
+-                            worldSurface.update(x, blockY, z, state);
++                            // CookiePaper start - only touch the heightmaps where they can change
++                            if (blockY > heightmapsDoneBelow && (oceanFloor.update(x, blockY, z, state) | worldSurface.update(x, blockY, z, state))) {
++                                heightmapsDoneBelow = Math.min(oceanFloor.getFirstAvailable(x, z), worldSurface.getFirstAvailable(x, z)) - 2;
++                            }
++                            // CookiePaper end
+                             if (aquifer.shouldScheduleFluidUpdate() && !state.getFluidState().isEmpty()) {
+                                 blockPos.set(blockX, blockY, blockZ);
+                                 chunk.markPosForPostProcessing(blockPos);

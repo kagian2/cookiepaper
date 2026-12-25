@@ -1,0 +1,168 @@
+# The Maven libraries that are built into the CookiePaper jar. scripts/ResolveLibraries.java turns this list into index.txt.
+# [group]          the lines below are resolved together, like the "libraries" list of one plugin.yml, with everything they need
+# alone <g:a:v>    resolved by itself, with everything it needs
+# repository <url> where the next "file" lines come from (default: Maven Central)
+# file <path>      one file, for plugins that download a fixed list themselves
+
+[KTPlus 4.0.5]
+com.fasterxml.jackson.core:jackson-databind:2.22.4
+com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.22.4
+io.github.revxrsal:lamp.common:4.0.1
+io.github.revxrsal:lamp.bukkit:4.0.1
+org.spongepowered:configurate-yaml:4.2.0
+com.github.ben-manes.caffeine:caffeine:3.3.1
+com.zaxxer:HikariCP:7.1.0
+org.slf4j:slf4j-nop:2.0.20
+org.xerial:sqlite-jdbc:3.54.1.0
+com.mysql:mysql-connector-j:26.10.0
+org.mariadb.jdbc:mariadb-java-client:4.0.0
+org.postgresql:postgresql:42.7.14
+org.flywaydb:flyway-core:13.13.0
+org.flywaydb:flyway-mysql:13.13.0
+org.flywaydb:flyway-database-postgresql:13.13.0
+com.squareup.okhttp3:okhttp-jvm:5.5.1
+
+[ItemEdit 3.7.10]
+net.kyori:adventure-api:5.1.1
+net.kyori:adventure-platform-bukkit:4.4.1
+net.kyori:adventure-text-minimessage:5.1.1
+net.kyori:adventure-text-serializer-gson:5.1.1
+net.kyori:adventure-text-serializer-legacy:5.1.1
+
+[CookieBan 1.0.0]
+com.zaxxer:HikariCP:7.1.0
+org.xerial:sqlite-jdbc:3.54.1.0
+
+[CookieFFA 1.0.0]
+org.xerial:sqlite-jdbc:3.49.1.0
+
+[PvPManager 4.0.30]
+com.zaxxer:HikariCP:5.1.0
+org.slf4j:slf4j-api:2.0.13
+
+[nightcore 2.16.7]
+com.zaxxer:HikariCP:6.3.2
+it.unimi.dsi:fastutil-core:8.5.16
+
+[LuckPerms 5.5.96, every storage type except MongoDB and every config format]
+file org/ow2/asm/asm/9.8/asm-9.8.jar
+file org/ow2/asm/asm-commons/9.8/asm-commons-9.8.jar
+file me/lucko/jar-relocator/1.7/jar-relocator-1.7.jar
+file me/lucko/adventure-api/4.21.1/adventure-api-4.21.1.jar
+file me/lucko/adventure-platform-api/4.21.1/adventure-platform-api-4.21.1.jar
+file me/lucko/adventure-platform-bukkit/4.21.1/adventure-platform-bukkit-4.21.1.jar
+file net/kyori/event-api/3.0.0/event-api-3.0.0.jar
+file com/github/ben-manes/caffeine/caffeine/3.2.0/caffeine-3.2.0.jar
+file com/squareup/okio/okio/1.17.6/okio-1.17.6.jar
+file com/squareup/okhttp3/okhttp/3.14.9/okhttp-3.14.9.jar
+file net/bytebuddy/byte-buddy/1.15.11/byte-buddy-1.15.11.jar
+file me/lucko/commodore/2.3/commodore-2.3.jar
+file me/lucko/commodore-file/1.1/commodore-file-1.1.jar
+file org/mariadb/jdbc/mariadb-java-client/3.5.2/mariadb-java-client-3.5.2.jar
+file com/mysql/mysql-connector-j/9.3.0/mysql-connector-j-9.3.0.jar
+file org/postgresql/postgresql/42.7.6/postgresql-42.7.6.jar
+file com/h2database/h2/2.1.214/h2-2.1.214.jar
+file org/xerial/sqlite-jdbc/3.49.1.0/sqlite-jdbc-3.49.1.0.jar
+file com/zaxxer/HikariCP/6.3.0/HikariCP-6.3.0.jar
+file org/slf4j/slf4j-simple/1.7.36/slf4j-simple-1.7.36.jar
+file org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
+file org/spongepowered/configurate-core/3.7.3/configurate-core-3.7.3.jar
+file org/spongepowered/configurate-gson/3.7.3/configurate-gson-3.7.3.jar
+file org/spongepowered/configurate-yaml/3.7.3/configurate-yaml-3.7.3.jar
+file org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar
+file org/spongepowered/configurate-hocon/3.7.3/configurate-hocon-3.7.3.jar
+file com/typesafe/config/1.4.1/config-1.4.1.jar
+file me/lucko/configurate/configurate-toml/3.7/configurate-toml-3.7.jar
+file com/moandjiezana/toml/toml4j/0.7.2/toml4j-0.7.2.jar
+
+[AxAFKZone 1.13.0, AxRewards 3.10.0, AxVaults 2.16.1]
+file com/github/ben-manes/caffeine/caffeine/3.2.3/caffeine-3.2.3.jar
+file com/google/errorprone/error_prone_annotations/2.43.0/error_prone_annotations-2.43.0.jar
+file me/lucko/jar-relocator/1.7/jar-relocator-1.7.jar
+file org/apache/commons/commons-math3/3.6.1/commons-math3-3.6.1.jar
+file org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar
+file org/ow2/asm/asm/9.10.1/asm-9.10.1.jar
+file org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar
+file com/google/protobuf/protobuf-java/4.29.0/protobuf-java-4.29.0.jar
+file com/h2database/h2/2.1.214/h2-2.1.214.jar
+file com/mysql/mysql-connector-j/9.2.0/mysql-connector-j-9.2.0.jar
+file com/zaxxer/HikariCP/7.1.0/HikariCP-7.1.0.jar
+file commons-dbutils/commons-dbutils/1.8.1/commons-dbutils-1.8.1.jar
+file org/postgresql/postgresql/42.7.5/postgresql-42.7.5.jar
+file org/slf4j/slf4j-api/2.0.17/slf4j-api-2.0.17.jar
+file org/xerial/sqlite-jdbc/3.49.1.0/sqlite-jdbc-3.49.1.0.jar
+file org/xerial/sqlite-jdbc/3.53.2.0/sqlite-jdbc-3.53.2.0.jar
+
+[AxAPI for Minecraft 26.3 (MIT), from its own repository]
+repository https://repo.artillex-studios.com/releases/
+file com/artillexstudios/axapi/nms/v26_3/axapi/2.2.0-DEV-NEW-VERSION-5/axapi-2.2.0-DEV-NEW-VERSION-5-all.jar
+file com/artillexstudios/axapi/nms/v26_3/axapi/2.2.0-DEV-NEW-VERSION-7/axapi-2.2.0-DEV-NEW-VERSION-7-all.jar
+
+[AxShulkers 1.23.1]
+file com/h2database/h2/2.1.214/h2-2.1.214.jar
+file org/xerial/sqlite-jdbc/3.42.0.0/sqlite-jdbc-3.42.0.0.jar
+
+[ajLeaderboards 2.11.0]
+file com/google/code/gson/gson/2.8.6/gson-2.8.6.jar
+file com/h2database/h2/2.1.214/h2-2.1.214.jar
+file com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar
+file com/squareup/okio/okio/3.6.0/okio-3.6.0.jar
+file com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar
+file com/zaxxer/HikariCP/3.4.5/HikariCP-3.4.5.jar
+file me/lucko/jar-relocator/1.4/jar-relocator-1.4.jar
+file org/jetbrains/annotations/13.0/annotations-13.0.jar
+file org/jetbrains/kotlin/kotlin-stdlib/1.9.10/kotlin-stdlib-1.9.10.jar
+file org/jetbrains/kotlin/kotlin-stdlib-common/1.9.10/kotlin-stdlib-common-1.9.10.jar
+file org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.9.10/kotlin-stdlib-jdk7-1.9.10.jar
+file org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.10/kotlin-stdlib-jdk8-1.9.10.jar
+file org/ow2/asm/asm/9.1/asm-9.1.jar
+file org/ow2/asm/asm-commons/9.1/asm-commons-9.1.jar
+file org/slf4j/slf4j-api/1.7.25/slf4j-api-1.7.25.jar
+
+[The descriptions of those libraries, which AxAPI reads to find what they need]
+file com/github/ben-manes/caffeine/caffeine/3.2.3/caffeine-3.2.3.pom
+file com/google/errorprone/error_prone_annotations/2.43.0/error_prone_annotations-2.43.0.pom
+file com/google/protobuf/protobuf-java/4.29.0/protobuf-java-4.29.0.pom
+file com/h2database/h2/2.1.214/h2-2.1.214.pom
+file com/mysql/mysql-connector-j/9.2.0/mysql-connector-j-9.2.0.pom
+file commons-dbutils/commons-dbutils/1.8.1/commons-dbutils-1.8.1.pom
+file org/apache/commons/commons-math3/3.6.1/commons-math3-3.6.1.pom
+file org/postgresql/postgresql/42.7.5/postgresql-42.7.5.pom
+file org/xerial/sqlite-jdbc/3.53.2.0/sqlite-jdbc-3.53.2.0.pom
+
+[Other addresses of the same files: LuckPerms, AxAPI and ajLeaderboards try these first]
+repository https://libraries.luckperms.net/
+repository https://repo2.artillex-studios.com/releases/
+repository https://repo-mirror.ajg0702.us/mirror/
+
+[UnlimitedNameTags 2.0.1]
+net.jodah:expiringmap:0.5.11
+org.apache.commons:commons-jexl3:3.4.0
+org.snakeyaml:snakeyaml-engine:2.7
+
+[Often used by other plugins]
+alone com.zaxxer:HikariCP:4.0.3
+alone com.zaxxer:HikariCP:5.0.1
+alone com.zaxxer:HikariCP:6.2.1
+alone com.zaxxer:HikariCP:6.3.0
+alone com.zaxxer:HikariCP:7.0.2
+alone com.google.code.gson:gson:2.10.1
+alone com.google.code.gson:gson:2.11.0
+alone com.google.code.gson:gson:2.13.2
+alone com.github.ben-manes.caffeine:caffeine:3.1.8
+alone com.github.ben-manes.caffeine:caffeine:3.2.3
+alone org.apache.commons:commons-lang3:3.17.0
+alone org.apache.commons:commons-lang3:3.18.0
+alone redis.clients:jedis:5.2.0
+alone net.kyori:adventure-platform-bukkit:4.3.4
+alone net.kyori:adventure-text-minimessage:4.17.0
+alone org.mariadb.jdbc:mariadb-java-client:3.5.2
+alone com.mysql:mysql-connector-j:9.3.0
+alone org.postgresql:postgresql:42.7.6
+alone com.h2database:h2:2.1.214
+alone org.xerial:sqlite-jdbc:3.49.1.0
+alone org.spongepowered:configurate-yaml:4.1.2
+alone org.spongepowered:configurate-hocon:4.1.2
+alone com.squareup.okhttp3:okhttp:4.12.0
+alone org.jetbrains.kotlin:kotlin-stdlib:2.1.21
+alone org.jetbrains.kotlin:kotlin-stdlib:2.2.21

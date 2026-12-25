@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:15:02 +0200
+Subject: [PATCH] CookiePaper: YamlConfiguration frees the parsed file after
+ loading
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/configuration/file/YamlConfiguration.java b/src/main/java/org/bukkit/configuration/file/YamlConfiguration.java
+index c4fab5b8b3eb5f52c7ec88ed70fc85996cc04554..f0044adf3164c8c1493c5059bc482fdd6d319c0b 100644
+--- a/src/main/java/org/bukkit/configuration/file/YamlConfiguration.java
++++ b/src/main/java/org/bukkit/configuration/file/YamlConfiguration.java
+@@ -120,6 +120,7 @@ public class YamlConfiguration extends FileConfiguration {
+             options().setHeader(loadHeader(getCommentLines(node.getBlockComments())));
+             options().setFooter(getCommentLines(node.getEndComments()));
+             fromNodeTree(node, this);
++            constructor.releaseNodes(); // CookiePaper - free the parsed file
+         }
+     }
+ 
+diff --git a/src/main/java/org/bukkit/configuration/file/YamlConstructor.java b/src/main/java/org/bukkit/configuration/file/YamlConstructor.java
+index b9dc7e4b4ace592e74678deb56847beccad80458..81efd794526648c632918e2389727cd4690f28ee 100644
+--- a/src/main/java/org/bukkit/configuration/file/YamlConstructor.java
++++ b/src/main/java/org/bukkit/configuration/file/YamlConstructor.java
+@@ -37,6 +37,13 @@ public class YamlConstructor extends SafeConstructor {
+         return constructObject(node);
+     }
+ 
++    // CookiePaper start - free the parsed file: the parser only empties its node map at the end of constructDocument, which
++    // YamlConfiguration does not use, so every loaded config kept its whole text and node tree for as long as it lived
++    void releaseNodes() {
++        this.constructDocument(new org.yaml.snakeyaml.nodes.ScalarNode(Tag.NULL, "", null, null, org.yaml.snakeyaml.DumperOptions.ScalarStyle.PLAIN));
++    }
++    // CookiePaper end - free the parsed file
++
+     private class ConstructCustomObject extends ConstructYamlMap {
+ 
+         @Nullable

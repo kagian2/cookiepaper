@@ -1,0 +1,15 @@
+# Library plugins built into the server jar: <plugin name>=<default mode> [other plugin names it provides].
+# The jar is bundled-plugins/<plugin name>.jar.
+# auto = load when an installed plugin depends on it or can use it, required = load only when a plugin cannot start without it,
+# always = load every time, off = never load.
+ProtocolLib=auto
+packetevents=auto
+PlaceholderAPI=auto
+Vault=auto
+CommandAPI=auto CommandAPINetworking
+nightcore=auto
+zSchedulers=always
+ViaVersion=always
+ViaBackwards=always
+NBTAPI=required
+BKCommonLib=required

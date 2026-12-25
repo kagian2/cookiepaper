@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:36:59 +0200
+Subject: [PATCH] CookiePaper - Write chunk palettes without the generic codecs
+
+Needs ChunkSaveEncoder in the outer repository. The saved data is the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+index 6d453411faa989785325caf8c259da7e52dbe3eb..941e08eaa305d5a91a10ba4acac688435b63e4f9 100644
+--- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
++++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+@@ -600,15 +600,14 @@ public record SerializableChunkData(
+         }
+ 
+         ListTag sectionTags = new ListTag();
+-        Codec<PalettedContainer<BlockState>> blockStatesCodec = this.containerFactory.blockStatesContainerCodec();
+-        Codec<PalettedContainerRO<Holder<Biome>>> biomeCodec = this.containerFactory.biomeContainerCodec();
+-
+         for (SerializableChunkData.SectionData section : this.sectionData) {
+             CompoundTag sectionTag = new CompoundTag();
+             LevelChunkSection chunkSection = section.chunkSection;
+             if (chunkSection != null) {
+-                sectionTag.store("block_states", blockStatesCodec, chunkSection.getStates());
+-                sectionTag.store("biomes", biomeCodec, chunkSection.getBiomes());
++                // CookiePaper start - write the palettes without the generic codecs, same result
++                sectionTag.put("block_states", com.cookieffa.cookiepaper.ChunkSaveEncoder.blockStates(this.containerFactory, chunkSection.getStates()));
++                sectionTag.put("biomes", com.cookieffa.cookiepaper.ChunkSaveEncoder.biomes(this.containerFactory, chunkSection.getBiomes()));
++                // CookiePaper end - write the palettes without the generic codecs, same result
+             }
+ 
+             if (section.blockLight != null) {

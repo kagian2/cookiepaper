@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:21:05 +0200
+Subject: [PATCH] CookiePaper - Flush after the entity tracker, hold chunks
+ back while the link is full
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+index bada1d995614d028160166002555d261821ad7dc..fde0c3fd5e74be4c4b1c3f0d785913ccbcf236bb 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+@@ -844,7 +844,11 @@ public final class RegionizedPlayerChunkLoader {
+             }
+ 
+             // try to pull sending chunks
+-            final long maxSends = Math.max(0L, Math.min(MAX_RATE, Math.min(this.sendQueue.size(), Integer.MAX_VALUE))); // note: no logic to track concurrent sends
++            // CookiePaper start - no new chunks while the previous tick's data still waits for the connection
++            final boolean linkFull = org.dreeam.leaf.config.modules.network.LowerLatency.holdChunksOnFullLink && this.player.connection != null
++                && this.player.connection.connection.channel != null && this.player.connection.connection.channel.isActive() && !this.player.connection.connection.channel.isWritable();
++            final long maxSends = linkFull ? 0L : Math.max(0L, Math.min(MAX_RATE, Math.min(this.sendQueue.size(), Integer.MAX_VALUE))); // note: no logic to track concurrent sends
++            // CookiePaper end - no new chunks while the previous tick's data still waits for the connection
+             final long maxSendsThisTick = this.chunkSendLimiter.takeAllocation(maxSends);
+             // we do not return sends that we took from the allocation back because we want to limit the max send rate, not target it
+             for (long i = 0; i < maxSendsThisTick; ++i) {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 36200f2e379e02b199adc20d47f8836634d812b6..3fa302a1ff6e0e69926709df906993745272ec40 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -943,6 +943,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+ 
+         profiler.popPush("chunkSource");
+         this.getChunkSource().tick(haveTime, true);
++        if (!org.dreeam.leaf.config.modules.gameplay.Knockback.useLegacyTrackerTicking) this.cookie$flushPlayers(); // CookiePaper - flush after the entity tracker
+         profiler.popPush("blockEvents");
+         if (runs) {
+             this.runBlockEvents();
+@@ -1022,6 +1023,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         // Paper - rewrite chunk system
+         profiler.pop();
+         if (org.dreeam.leaf.config.modules.gameplay.Knockback.useLegacyTrackerTicking) this.getChunkSource().chunkMap.tick(); // Leaf - Use legacy tracker ticking
++        if (org.dreeam.leaf.config.modules.gameplay.Knockback.useLegacyTrackerTicking) this.cookie$flushPlayers(); // CookiePaper - flush after the entity tracker
+         profiler.push("debugSynchronizers");
+         if (this.debugSynchronizers.hasAnySubscriberFor(DebugSubscriptions.NEIGHBOR_UPDATES)) {
+             this.neighborUpdater
+@@ -1037,6 +1039,19 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         if (org.dreeam.leaf.config.modules.async.MultithreadedTracker.enabled) { this.leaf$asyncTracker.onEntitiesTickEnd(); } // Leaf - Multithreaded tracker
+     }
+ 
++    // CookiePaper start - flush after the entity tracker
++    private void cookie$flushPlayers() {
++        if (!org.dreeam.leaf.config.modules.network.LowerLatency.flushAfterTracker) {
++            return;
++        }
++        for (final ServerPlayer player : this.players) {
++            if (player.connection != null) {
++                player.connection.cookie$flushPending();
++            }
++        }
++    }
++    // CookiePaper end - flush after the entity tracker
++
+     @Override
+     public boolean shouldTickBlocksAt(final long chunkPos) {
+         // Paper start - rewrite chunk system
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index 2bdb335e0a83ff8f756d66ac3ede58479075262f..1a77791002c136b74d932eb3a26f428719fb3e34 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -48,6 +48,7 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+     private volatile int latency; // Paper - improve keepalives - make volatile
+     private final io.papermc.paper.util.KeepAlive keepAlive; // Paper - improve keepalives
+     private volatile boolean suspendFlushingOnServerThread = false;
++    private volatile boolean cookie$unflushed; // CookiePaper - flush after the entity tracker
+     // CraftBukkit start
+     public final org.bukkit.craftbukkit.CraftServer cserver;
+     // CraftBukkit end
+@@ -347,8 +348,18 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+         this.suspendFlushingOnServerThread = true;
+     }
+ 
++    // CookiePaper start - flush after the entity tracker
++    public void cookie$flushPending() {
++        if (this.cookie$unflushed) {
++            this.cookie$unflushed = false;
++            this.connection.flushChannel();
++        }
++    }
++    // CookiePaper end - flush after the entity tracker
++
+     public void resumeFlushing() {
+         this.suspendFlushingOnServerThread = false;
++        this.cookie$unflushed = false; // CookiePaper - flush after the entity tracker
+         this.connection.flushChannel();
+     }
+ 
+@@ -372,6 +383,7 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+ 
+         try {
+             this.connection.send(packet, listener, flush);
++            if (!flush) this.cookie$unflushed = true; // CookiePaper - flush after the entity tracker
+         } catch (Throwable t) {
+             CrashReport report = CrashReport.forThrowable(t, "Sending packet");
+             CrashReportCategory category = report.addCategory("Packet being sent");

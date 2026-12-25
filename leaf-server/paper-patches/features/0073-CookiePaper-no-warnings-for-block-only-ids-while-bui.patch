@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:16:06 +0200
+Subject: [PATCH] CookiePaper: no warnings for block-only ids while building
+ the legacy tables
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java b/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
+index 7ffd9144a031f546ab8967921d22c5864dce0926..adf24cbae84b3b7cc971b7e1ff0ea4ad895d2394 100644
+--- a/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
++++ b/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
+@@ -430,6 +430,10 @@ public final class CraftLegacy {
+                 if (ItemIdFix.getItem(material.getId()) == null) {
+                     continue;
+                 }
++                // CookiePaper - ids of blocks without an item turn into air and are left out below; DataConverter would log a warning for each
++                if (ca.spottedleaf.dataconverter.minecraft.converters.helpers.HelperItemNameV102.getNameFromId(material.getId()) == null) {
++                    continue;
++                }
+ 
+                 MaterialData matData = new MaterialData(material, data);
+ 

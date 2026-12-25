@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:17:57 +0200
+Subject: [PATCH] CookiePaper: less memory (lazy block data and legacy tables,
+ ignore plugin System.gc)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java b/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
+index d35c99fb2f1cf9983c263bfd41f6e3e65d549cd3..1417fc430d2448a034520f31becbbfdaede25a59 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
+@@ -5,10 +5,19 @@ import java.util.Arrays;
+ 
+ public final class ShortList {
+ 
+-    private final Short2ShortOpenHashMap map = new Short2ShortOpenHashMap(0);
+-    {
+-        this.map.defaultReturnValue(Short.MIN_VALUE);
++    // CookiePaper start - Created on first use, there is one list per chunk section and most stay empty
++    private Short2ShortOpenHashMap map;
++
++    private Short2ShortOpenHashMap map(final int capacity) {
++        Short2ShortOpenHashMap map = this.map;
++        if (map == null) {
++            map = new Short2ShortOpenHashMap(capacity);
++            map.defaultReturnValue(Short.MIN_VALUE);
++            this.map = map;
++        }
++        return map;
+     }
++    // CookiePaper end - Created on first use
+ 
+     private short[] byIndex = me.titaniumtown.ArrayConstants.emptyShortArray; // Gale - JettPack - reduce array allocations
+     private short count;
+@@ -29,12 +38,12 @@ public final class ShortList {
+         if (byIndex.length < len) {
+             this.byIndex = Arrays.copyOf(byIndex, len);
+         }
+-        this.map.ensureCapacity(len);
++        this.map(len).ensureCapacity(len); // CookiePaper - Created on first use
+     }
+ 
+     public boolean add(final short value) {
+         final int count = (int)this.count;
+-        final short currIndex = this.map.putIfAbsent(value, (short)count);
++        final short currIndex = this.map(0).putIfAbsent(value, (short)count); // CookiePaper - Created on first use
+ 
+         if (currIndex != Short.MIN_VALUE) {
+             return false; // already in this list
+@@ -54,6 +63,7 @@ public final class ShortList {
+     }
+ 
+     public boolean remove(final short value) {
++        if (this.map == null) return false; // CookiePaper - Created on first use
+         final short index = this.map.remove(value);
+         if (index == Short.MIN_VALUE) {
+             return false;
+@@ -74,6 +84,6 @@ public final class ShortList {
+ 
+     public void clear() {
+         this.count = (short)0;
+-        this.map.clear();
++        if (this.map != null) this.map.clear(); // CookiePaper - Created on first use
+     }
+ }
+diff --git a/src/main/java/org/bukkit/craftbukkit/Main.java b/src/main/java/org/bukkit/craftbukkit/Main.java
+index ca1a3e1b4cd2b7b62cd65bb02fa79e2ae9d3da48..ac872be7300a90e649538eae826cdf4a422f67c4 100644
+--- a/src/main/java/org/bukkit/craftbukkit/Main.java
++++ b/src/main/java/org/bukkit/craftbukkit/Main.java
+@@ -214,6 +214,7 @@ public class Main {
+                 System.setProperty("library.jansi.version", "Paper"); // Paper - set meaningless jansi version to prevent git builds from crashing on Windows
+                 System.setProperty("jdk.console", "java.base"); // Paper - revert default console provider back to java.base so we can have our own jline
+ 
++                com.cookieffa.cookiepaper.JvmTuning.apply(); // CookiePaper - Return unused memory to the system
+                 io.papermc.paper.PaperBootstrap.boot(options);
+             } catch (Throwable t) {
+                 t.printStackTrace();
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java b/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java
+index ef8307de8b187bfbb56e052b84d236c70cd463bf..b88633f9d8c28cdb5d4f574ab0c2e371adfeae59 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/data/CraftBlockData.java
+@@ -465,19 +465,8 @@ public class CraftBlockData implements BlockData {
+ 
+     private static final Map<String, CraftBlockData> ENCODER_CACHE = new ConcurrentHashMap<>();
+ 
+-    static {
+-        // cache all the default states at startup, will not cache ones with the custom states inside of the
+-        // brackets in a different order, though
+-        reloadCache();
+-    }
+-
+     public static void reloadCache() {
+-        ENCODER_CACHE.clear();
+-        Block.BLOCK_STATE_REGISTRY.forEach(state -> {
+-            CraftBlockData data = state.asBlockData();
+-            data.parsedStates = state.getValues().toList();
+-            ENCODER_CACHE.put(data.getAsString(), data);
+-        });
++        ENCODER_CACHE.clear(); // CookiePaper - Filled on first use, a string and object for every block state is about 10 MB
+     }
+ 
+     public static CraftBlockData fromString(@Nullable BlockType blockType, @Nullable String data) {
+@@ -516,11 +505,6 @@ public class CraftBlockData implements BlockData {
+         return data;
+     }
+ 
+-    static {
+-        // Initialize cached data for all BlockState instances after registration
+-        Block.BLOCK_STATE_REGISTRY.forEach(BlockState::asBlockData);
+-    }
+-
+     public static CraftBlockData createData(BlockState state) {
+         return INSTANCE_CREATOR.getOrDefault(state.getBlock().getClass(), CraftBlockData::new).apply(state);
+     }
+diff --git a/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java b/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
+index 623d4784852ba680bbc12850228774875bedeb18..7ffd9144a031f546ab8967921d22c5864dce0926 100644
+--- a/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
++++ b/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
+@@ -16,10 +16,8 @@ import net.minecraft.nbt.Tag;
+ import net.minecraft.resources.Identifier;
+ import net.minecraft.server.Bootstrap;
+ import net.minecraft.server.MinecraftServer;
+-import net.minecraft.util.datafix.DataFixers;
+ import net.minecraft.util.datafix.fixes.BlockStateData;
+ import net.minecraft.util.datafix.fixes.ItemIdFix;
+-import net.minecraft.util.datafix.fixes.References;
+ import net.minecraft.world.item.Item;
+ import net.minecraft.world.item.Items;
+ import net.minecraft.world.level.block.Block;
+@@ -332,7 +330,11 @@ public final class CraftLegacy {
+                 for (byte data = 0; data < 16; data++) {
+                     MaterialData matData = new MaterialData(material, data);
+                     Dynamic blockTag = BlockStateData.getTag(material.getId() << 4 | data);
+-                    blockTag = DataFixers.getDataFixer().update(References.BLOCK_STATE, blockTag, 100, CraftMagicNumbers.INSTANCE.getDataVersion());
++                    // CookiePaper start - DataConverter gives the same result as DataFixerUpper, whose rules take seconds to build and stay in memory
++                    ca.spottedleaf.dataconverter.types.nbt.NBTMapType blockData = new ca.spottedleaf.dataconverter.types.nbt.NBTMapType(((CompoundTag) blockTag.getValue()).copy());
++                    blockData = (ca.spottedleaf.dataconverter.types.nbt.NBTMapType) ca.spottedleaf.dataconverter.minecraft.MCDataConverter.convert(ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry.BLOCK_STATE, (Object) blockData, 100, CraftMagicNumbers.INSTANCE.getDataVersion());
++                    blockTag = new Dynamic<Tag>(NbtOps.INSTANCE, blockData.getTag());
++                    // CookiePaper end
+                     // TODO: better skull conversion, chests
+                     if (blockTag.get(StateHolder.ID_TAG).asString("").contains("%%FILTER_ME%%")) {
+                         continue;
+@@ -435,9 +437,10 @@ public final class CraftLegacy {
+                 stack.putInt("id", material.getId());
+                 stack.putShort("Damage", data);
+ 
+-                Dynamic<Tag> converted = DataFixers.getDataFixer().update(References.ITEM_STACK, new Dynamic<Tag>(NbtOps.INSTANCE, stack), -1, CraftMagicNumbers.INSTANCE.getDataVersion());
++                // CookiePaper - DataConverter instead of DataFixerUpper, see above
++                CompoundTag converted = ca.spottedleaf.dataconverter.minecraft.MCDataConverter.convertTag(ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry.ITEM_STACK, stack, -1, CraftMagicNumbers.INSTANCE.getDataVersion());
+ 
+-                String newId = converted.get("id").asString("");
++                String newId = converted.getStringOr("id", "");
+                 // Recover spawn eggs with invalid data
+                 if (newId.equals("minecraft:spawn_egg")) {
+                     newId = "minecraft:pig_spawn_egg";
+diff --git a/src/main/java/org/bukkit/craftbukkit/util/Commodore.java b/src/main/java/org/bukkit/craftbukkit/util/Commodore.java
+index 172fdec7c41c2dcd028979c7387371fbc754d0d3..4caf7a4bc8016747f0a8953b82f6f0f8683c5ea0 100644
+--- a/src/main/java/org/bukkit/craftbukkit/util/Commodore.java
++++ b/src/main/java/org/bukkit/craftbukkit/util/Commodore.java
+@@ -381,6 +381,19 @@ public class Commodore {
+                             return;
+                         }
+ 
++                        // CookiePaper start - Plugins must not freeze the server with a full garbage collection
++                        if (name.equals("gc") && desc.equals("()V")) {
++                            if (owner.equals("java/lang/System")) {
++                                visitor.visit(opcode, "com/cookieffa/cookiepaper/PluginGc", "gc", desc, itf, samMethodType, instantiatedMethodType);
++                                return;
++                            }
++                            if (owner.equals("java/lang/Runtime")) {
++                                visitor.visit(Opcodes.INVOKESTATIC, "com/cookieffa/cookiepaper/PluginGc", "gc", "(Ljava/lang/Runtime;)V", itf, samMethodType, instantiatedMethodType);
++                                return;
++                            }
++                        }
++                        // CookiePaper end
++
+                         String craftbukkitClass = Commodore.CLASS_TO_INTERFACE.get(owner);
+                         if (craftbukkitClass != null) {
+                             if (opcode == Opcodes.INVOKESPECIAL || opcode == Opcodes.H_INVOKESPECIAL) {

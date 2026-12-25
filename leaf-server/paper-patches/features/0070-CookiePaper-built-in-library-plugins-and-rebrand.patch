@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <noreply@localhost>
+Date: Wed, 23 Dec 2026 14:57:28 +0200
+Subject: [PATCH] CookiePaper: built-in library plugins and rebrand
+
+
+diff --git a/src/main/java/com/destroystokyo/paper/console/PaperConsole.java b/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
+index ab963079ed13c6af9c7207e61e3c78b81ce6717f..c41b8ff4921415e462f62170ceb367a9e741a8b7 100644
+--- a/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
++++ b/src/main/java/com/destroystokyo/paper/console/PaperConsole.java
+@@ -27,7 +27,7 @@ public final class PaperConsole extends SimpleTerminalConsole {
+     @Override
+     protected LineReader buildReader(LineReaderBuilder builder) {
+         builder
+-                .appName("Leaf") // Leaf - Rebrand
++                .appName("CookiePaper") // CookiePaper - Rebrand
+                 .variable(LineReader.HISTORY_FILE, PaperCacheDir.moveFromServerRootAndGet(".console_history", "console_history"))
+                 .completer(new ConsoleCommandCompleter(this.server))
+                 .option(LineReader.Option.COMPLETE_IN_WORD, true);
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index ca846f76d5ff53c547e1ce943e4e68cf4d5aa046..bcddf47db6d545f89abc7af6aa55c8a6ecb4b04f 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -70,6 +70,7 @@ public record ServerBuildInfoImpl(
+         // Leaf start - Rebrand
+         return brandId.equals(this.brandId)
+             || brandId.equals(BRAND_PAPER_ID)
++            || brandId.equals(BRAND_LEAF_ID) // CookiePaper - Rebrand
+             || brandId.equals(BRAND_GALE_ID) // Gale - branding changes
+             || brandId.equals(BRAND_PUFFERFISH_ID)
+             || brandId.equals(BRAND_PURPUR_ID);
+diff --git a/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java b/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java
+index 5741a60faba70da485053599c9370f0e27e868f4..01611e8a327aaa28ba927584153438e28d5b6a75 100644
+--- a/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java
++++ b/src/main/java/io/papermc/paper/plugin/PluginInitializerManager.java
+@@ -112,6 +112,8 @@ public class PluginInitializerManager {
+         java.util.List<Path> dirs = ((java.util.List<File>) optionSet.valuesOf("add-plugin-dir")).stream().map(File::toPath).toList();
+         dirs.forEach(pluginDir -> io.papermc.paper.plugin.util.EntrypointUtil.registerProvidersFromSource(io.papermc.paper.plugin.provider.source.DirectoryProviderSource.INSTANCE_NO_CREATE, pluginDir));
+ 
++        com.cookieffa.cookiepaper.BundledPlugins.load(); // CookiePaper - Built-in library plugins
++
+         final Set<String> paperPluginNames = new TreeSet<>();
+         final Set<String> legacyPluginNames = new TreeSet<>();
+         LaunchEntryPointHandler.INSTANCE.getStorage().forEach((entrypoint, providerStorage) -> {

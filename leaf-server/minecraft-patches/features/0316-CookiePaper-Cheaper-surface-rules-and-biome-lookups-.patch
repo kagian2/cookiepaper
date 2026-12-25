@@ -1,0 +1,258 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:24:24 +0200
+Subject: [PATCH] CookiePaper - Cheaper surface rules and biome lookups in
+ world generation
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/biome/BiomeManager.java b/net/minecraft/world/level/biome/BiomeManager.java
+index 95fa5539748af619762a70746894edac6753eaba..5d4438c1f97be180be5fc95e8b201f0d8edfafab 100644
+--- a/net/minecraft/world/level/biome/BiomeManager.java
++++ b/net/minecraft/world/level/biome/BiomeManager.java
+@@ -43,6 +43,14 @@ public class BiomeManager {
+         return new BiomeManager(biomeSource, this.biomeZoomSeed);
+     }
+ 
++    // CookiePaper start - do not look up the same noise biome for every block of a chunk that is being generated
++    public BiomeManager cookie$cachedForChunk(final net.minecraft.world.level.ChunkPos pos, final net.minecraft.world.level.LevelHeightAccessor height) {
++        return this.withDifferentSource(new com.cookieffa.cookiepaper.worldgen.ChunkBiomeCache(
++            this.noiseBiomeSource, pos.getMinBlockX(), height.getMinY(), pos.getMinBlockZ(), height.getHeight()
++        ));
++    }
++    // CookiePaper end
++
+     public Holder<Biome> getBiome(final BlockPos pos) {
+         return this.getBiome(pos.getX(), pos.getY(), pos.getZ());
+     }
+diff --git a/net/minecraft/world/level/levelgen/material/MaterialRuleContext.java b/net/minecraft/world/level/levelgen/material/MaterialRuleContext.java
+index 45a42f68a2aff0f2dae5c7a1abca8c8c1ff81639..9159fbc86a700c090c6bfc10f59d7bf71e09166e 100644
+--- a/net/minecraft/world/level/levelgen/material/MaterialRuleContext.java
++++ b/net/minecraft/world/level/levelgen/material/MaterialRuleContext.java
+@@ -56,6 +56,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+     private int waterHeight;
+     private int stoneDepthBelow;
+     private int stoneDepthAbove;
++    private int densityIndex; // CookiePaper - work out the index once per block instead of once per density function
+     // Paper start - optimise chunk generation
+     private ca.spottedleaf.moonrise.patches.chunk_gen.buffer_alloc.ThreadLocalFixedDensityBufferCache allocator;
+ 
+@@ -110,6 +111,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+         this.waterHeight = waterHeight;
+         this.stoneDepthBelow = stoneDepthBelow;
+         this.stoneDepthAbove = stoneDepthAbove;
++        this.densityIndex = this.expectedVolume.indexOfBlock(this.blockX, blockY, this.blockZ); // CookiePaper - work out the index once per block
+     }
+ 
+     public double getSurfaceSecondary() {
+@@ -220,7 +222,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+             // Paper end - optimise chunk generation
+             sampler.sampleVolume(buffer, this.expectedVolume);
+             return () -> {
+-                int index = this.expectedVolume.indexOfBlock(this.blockX, this.blockY, this.blockZ);
++                int index = this.densityIndex; // CookiePaper - work out the index once per block
+                 return index == -1 ? sampler.sampleValue(this.blockX, this.blockY, this.blockZ) : buffer.get(index);
+             };
+         } else {
+@@ -283,7 +285,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+     public abstract static class LazyXZCondition implements ConditionEvaluator {
+         protected final MaterialRuleContext context;
+         private long lastUpdate;
+-        private @Nullable Boolean result;
++        private boolean result; // CookiePaper - no boxing
+ 
+         protected LazyXZCondition(final MaterialRuleContext context) {
+             this.context = context;
+@@ -294,11 +296,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+         public boolean test() {
+             long lastContextUpdate = this.context.lastUpdateXZ;
+             if (lastContextUpdate == this.lastUpdate) {
+-                if (this.result == null) {
+-                    throw new IllegalStateException("Update triggered but the result is null");
+-                } else {
+-                    return this.result;
+-                }
++                return this.result; // CookiePaper - no boxing
+             } else {
+                 this.lastUpdate = lastContextUpdate;
+                 this.result = this.compute();
+@@ -312,7 +310,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+     public abstract static class LazyYCondition implements ConditionEvaluator {
+         protected final MaterialRuleContext context;
+         private long lastUpdate;
+-        private @Nullable Boolean result;
++        private boolean result; // CookiePaper - no boxing
+ 
+         protected LazyYCondition(final MaterialRuleContext context) {
+             this.context = context;
+@@ -323,11 +321,7 @@ public final class MaterialRuleContext implements ca.spottedleaf.moonrise.patche
+         public boolean test() {
+             long lastContextUpdate = this.context.lastUpdateY;
+             if (lastContextUpdate == this.lastUpdate) {
+-                if (this.result == null) {
+-                    throw new IllegalStateException("Update triggered but the result is null");
+-                } else {
+-                    return this.result;
+-                }
++                return this.result; // CookiePaper - no boxing
+             } else {
+                 this.lastUpdate = lastContextUpdate;
+                 this.result = this.compute();
+diff --git a/net/minecraft/world/level/levelgen/material/MaterialSystem.java b/net/minecraft/world/level/levelgen/material/MaterialSystem.java
+index b339467cb268a023dd160d011bcc9ee94875fe01..9f4b3a0483bf3cf2982092433dfca6a4ac89e508 100644
+--- a/net/minecraft/world/level/levelgen/material/MaterialSystem.java
++++ b/net/minecraft/world/level/levelgen/material/MaterialSystem.java
+@@ -94,7 +94,7 @@ public class MaterialSystem {
+ 
+     public void buildSurface(
+         final RandomState randomState,
+-        final BiomeManager biomeManager,
++        final BiomeManager uncachedBiomeManager, // CookiePaper - cache noise biomes
+         final WorldGenerationContext generationContext,
+         final ChunkAccess protoChunk,
+         final NoiseChunk noiseChunk,
+@@ -106,6 +106,7 @@ public class MaterialSystem {
+         int minBlockX = chunkPos.getMinBlockX();
+         int minBlockZ = chunkPos.getMinBlockZ();
+         LevelHeightAccessor heightAccessor = protoChunk.getHeightAccessorForGeneration();
++        final BiomeManager biomeManager = uncachedBiomeManager.cookie$cachedForChunk(chunkPos, heightAccessor); // CookiePaper - cache noise biomes
+         final int minY = heightAccessor.getMinY();
+         final int maxY = heightAccessor.getMaxY();
+         BlockColumn column = new BlockColumn() {
+diff --git a/net/minecraft/world/level/levelgen/material/condition/BiomeCondition.java b/net/minecraft/world/level/levelgen/material/condition/BiomeCondition.java
+index 8da4604be7c0715fee6eaeb5e39a12393c70890c..bc93baa9157ec63533b224886ea184ada4cccfcc 100644
+--- a/net/minecraft/world/level/levelgen/material/condition/BiomeCondition.java
++++ b/net/minecraft/world/level/levelgen/material/condition/BiomeCondition.java
+@@ -25,11 +25,11 @@ public record BiomeCondition(HolderSet<Biome> biomes) implements MaterialConditi
+         Set<Holder<Biome>> possibleBiomes = ruleContext.possibleBiomes();
+         if (possibleBiomes != null) {
+             if (this.canNeverMatch(possibleBiomes)) {
+-                return () -> false;
++                return ConditionEvaluator.NEVER; // CookiePaper - leave out rules that cannot match
+             }
+ 
+             if (this.willAlwaysMatch(possibleBiomes)) {
+-                return () -> true;
++                return ConditionEvaluator.ALWAYS; // CookiePaper - leave out conditions that always match
+             }
+         }
+ 
+diff --git a/net/minecraft/world/level/levelgen/material/condition/ConditionEvaluator.java b/net/minecraft/world/level/levelgen/material/condition/ConditionEvaluator.java
+index 6be8973dfd6b4f24ccb2cab45063a6f108d8e938..e775af6aa3793c292a8119f108c08b64286a610d 100644
+--- a/net/minecraft/world/level/levelgen/material/condition/ConditionEvaluator.java
++++ b/net/minecraft/world/level/levelgen/material/condition/ConditionEvaluator.java
+@@ -2,5 +2,10 @@ package net.minecraft.world.level.levelgen.material.condition;
+ 
+ @FunctionalInterface
+ public interface ConditionEvaluator {
++    // CookiePaper start - known results, so that rules can be left out when they are compiled
++    ConditionEvaluator ALWAYS = () -> true;
++    ConditionEvaluator NEVER = () -> false;
++    // CookiePaper end
++
+     boolean test();
+ }
+diff --git a/net/minecraft/world/level/levelgen/material/condition/NotCondition.java b/net/minecraft/world/level/levelgen/material/condition/NotCondition.java
+index fe2510dd7c184767249b3a7ef7ae2da07ae59e57..72a1b7a6d727aa2d55b3a77f61f8fd3df8f726b2 100644
+--- a/net/minecraft/world/level/levelgen/material/condition/NotCondition.java
++++ b/net/minecraft/world/level/levelgen/material/condition/NotCondition.java
+@@ -17,6 +17,14 @@ public record NotCondition(MaterialCondition target) implements MaterialConditio
+     @Override
+     public ConditionEvaluator compile(final MaterialRuleContext context) {
+         ConditionEvaluator target = this.target.compile(context);
++        // CookiePaper start - leave out rules that cannot match
++        if (target == ConditionEvaluator.ALWAYS) {
++            return ConditionEvaluator.NEVER;
++        }
++        if (target == ConditionEvaluator.NEVER) {
++            return ConditionEvaluator.ALWAYS;
++        }
++        // CookiePaper end
+         return () -> !target.test();
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/material/rule/ConditionRule.java b/net/minecraft/world/level/levelgen/material/rule/ConditionRule.java
+index c25262cb2db9c73cec35b1f74dd7cfb1b132599d..5625a923ebf3182ed8b8587fe12c15a046a24a4a 100644
+--- a/net/minecraft/world/level/levelgen/material/rule/ConditionRule.java
++++ b/net/minecraft/world/level/levelgen/material/rule/ConditionRule.java
+@@ -23,7 +23,15 @@ public record ConditionRule(MaterialCondition ifTrue, MaterialRule thenRun) impl
+     @Override
+     public RuleEvaluator compile(final MaterialRuleContext context) {
+         ConditionEvaluator ifTrue = this.ifTrue.compile(context);
++        // CookiePaper start - leave out rules that cannot match
++        if (ifTrue == ConditionEvaluator.NEVER) {
++            return RuleEvaluator.NEVER;
++        }
+         RuleEvaluator thenRun = this.thenRun.compile(context);
++        if (ifTrue == ConditionEvaluator.ALWAYS || thenRun == RuleEvaluator.NEVER) {
++            return thenRun;
++        }
++        // CookiePaper end
+         return (blockX, blockY, blockZ) -> !ifTrue.test() ? null : thenRun.tryApply(blockX, blockY, blockZ);
+     }
+ }
+diff --git a/net/minecraft/world/level/levelgen/material/rule/RuleEvaluator.java b/net/minecraft/world/level/levelgen/material/rule/RuleEvaluator.java
+index 26ef504c95d06457891badee90d0387d74c1d0cc..e156cda065c730694bc33a9c22b55344f0ec4056 100644
+--- a/net/minecraft/world/level/levelgen/material/rule/RuleEvaluator.java
++++ b/net/minecraft/world/level/levelgen/material/rule/RuleEvaluator.java
+@@ -5,5 +5,7 @@ import org.jspecify.annotations.Nullable;
+ 
+ @FunctionalInterface
+ public interface RuleEvaluator {
++    RuleEvaluator NEVER = (blockX, blockY, blockZ) -> null; // CookiePaper - leave out rules that cannot match
++
+     @Nullable BlockState tryApply(int blockX, int blockY, int blockZ);
+ }
+diff --git a/net/minecraft/world/level/levelgen/material/rule/SequenceRule.java b/net/minecraft/world/level/levelgen/material/rule/SequenceRule.java
+index a9cee750a9df27ba1a773445cd105a76c731d03b..f24b1cc5a506401cca0c39d3cf634a65b5f00ba7 100644
+--- a/net/minecraft/world/level/levelgen/material/rule/SequenceRule.java
++++ b/net/minecraft/world/level/levelgen/material/rule/SequenceRule.java
+@@ -22,14 +22,34 @@ public record SequenceRule(List<MaterialRule> sequence) implements MaterialRule
+             return this.sequence.getFirst().compile(context);
+         }
+ 
+-        RuleEvaluator[] sequence = new RuleEvaluator[this.sequence.size()];
++        // CookiePaper start - leave out rules that cannot match and put nested lists into one list, the order stays the same
++        java.util.List<RuleEvaluator> rules = new java.util.ArrayList<>(this.sequence.size());
++        for (int i = 0; i < this.sequence.size(); i++) {
++            RuleEvaluator rule = this.sequence.get(i).compile(context);
++            if (rule instanceof Compiled nested) {
++                java.util.Collections.addAll(rules, nested.rules);
++            } else if (rule != RuleEvaluator.NEVER) {
++                rules.add(rule);
++            }
++        }
++
++        return switch (rules.size()) {
++            case 0 -> RuleEvaluator.NEVER;
++            case 1 -> rules.getFirst();
++            default -> new Compiled(rules.toArray(new RuleEvaluator[0]));
++        };
++    }
++
++    private static final class Compiled implements RuleEvaluator {
++        private final RuleEvaluator[] rules;
+ 
+-        for (int i = 0; i < sequence.length; i++) {
+-            sequence[i] = this.sequence.get(i).compile(context);
++        private Compiled(final RuleEvaluator[] rules) {
++            this.rules = rules;
+         }
+ 
+-        return (blockX, blockY, blockZ) -> {
+-            for (RuleEvaluator rule : sequence) {
++        @Override
++        public BlockState tryApply(final int blockX, final int blockY, final int blockZ) {
++            for (RuleEvaluator rule : this.rules) {
+                 BlockState state = rule.tryApply(blockX, blockY, blockZ);
+                 if (state != null) {
+                     return state;
+@@ -37,6 +57,7 @@ public record SequenceRule(List<MaterialRule> sequence) implements MaterialRule
+             }
+ 
+             return null;
+-        };
++        }
+     }
++    // CookiePaper end
+ }

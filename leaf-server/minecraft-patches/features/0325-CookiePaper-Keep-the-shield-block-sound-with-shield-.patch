@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:18:45 +0200
+Subject: [PATCH] CookiePaper - Keep the shield block sound with shield
+ stunning
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 6ee5d852ae7a211a4b825817b78c95b9b50b36b2..7d9dc432d73094522c5512be58733a670b9d4b5c 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -2630,6 +2630,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 this.hurtArmor(source, armorDamage);
+             }
+ 
++            final ItemStack itemInUse = this.getUseItem(); // CookiePaper - Keep the block sound with shield stunning, the next lines can stop the use
+             // Apply blocking code
+             if (event.getDamage(DamageModifier.BLOCKING) < 0) {
+                 this.blockingItemEffects(level, source, originalDamage, (float)-event.getDamage(DamageModifier.BLOCKING));
+@@ -2681,6 +2682,14 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                         CriteriaTriggers.PLAYER_HURT_ENTITY.trigger(sourcePlayer, this, source, originalDamage, dmg, true); // Paper - fix taken/dealt param order
+                     }
+ 
++                    // CookiePaper start - Keep the block sound with shield stunning, hurtServer stops before playing it then
++                    if (io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.skipVanillaDamageTickWhenShieldBlocked && event.getDamage(DamageModifier.BLOCKING) < 0) {
++                        final BlocksAttacks blocksAttacks = itemInUse.get(DataComponents.BLOCKS_ATTACKS);
++                        if (blocksAttacks != null) {
++                            blocksAttacks.onBlocked(level, this);
++                        }
++                    }
++                    // CookiePaper end - Keep the block sound with shield stunning
+                     return !io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.skipVanillaDamageTickWhenShieldBlocked; // Paper - this should always return true, however expose an unsupported setting to flip this to false to enable "shield stunning".
+                 } else {
+                     return true; // Paper - return false ONLY if event was cancelled

@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:17:57 +0200
+Subject: [PATCH] CookiePaper: less memory per chunk and per block state
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java b/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java
+index 91f790178c51b2caab353877d5531b0f913854d6..1d9275cfce75d98f47fcff6bc6c39848f019abb8 100644
+--- a/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java
++++ b/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java
+@@ -18,10 +18,16 @@ public final class FastHashMapPalette<T> implements Palette<T> {
+     private final int bits;
+     private int size;
+ 
++    // CookiePaper start - Palettes this small are always searched linearly (see getEntry), so they need no lookup table
++    private static final Object[] NO_KEYS = new Object[0];
++    private static final int[] NO_VALUES = new int[0];
++
+     private FastHashMapPalette(final int bits, final List<T> palette) {
+         final int mapSize = 1 << (bits + 1);
+-        this.valueToIdKeys = (T[])new Object[mapSize];
+-        this.valueToIdValues = new int[mapSize];
++        final boolean linear = (1 << bits) <= LINEAR_THRESHOLD;
++        this.valueToIdKeys = (T[])(linear ? NO_KEYS : new Object[mapSize]);
++        this.valueToIdValues = linear ? NO_VALUES : new int[mapSize];
++        // CookiePaper end
+         this.idToValue = (T[])new Object[1 << bits];
+         this.bits = bits;
+         // note: we need to be careful, palette may actually contain duplicates
+@@ -34,8 +40,11 @@ public final class FastHashMapPalette<T> implements Palette<T> {
+     }
+ 
+     private FastHashMapPalette(final FastHashMapPalette<T> other) {
+-        this.valueToIdKeys = other.valueToIdKeys.clone();
+-        this.valueToIdValues = other.valueToIdValues.clone();
++        // CookiePaper start - No lookup table for small palettes
++        final boolean linear = other.valueToIdKeys.length == 0;
++        this.valueToIdKeys = linear ? other.valueToIdKeys : other.valueToIdKeys.clone();
++        this.valueToIdValues = linear ? other.valueToIdValues : other.valueToIdValues.clone();
++        // CookiePaper end
+         this.idToValue = other.idToValue.clone();
+         this.bits = other.bits;
+         this.size = other.size;
+@@ -58,6 +67,7 @@ public final class FastHashMapPalette<T> implements Palette<T> {
+     // duplicate id), but at the same time it preserves the behaviour for LinearPalette (always
+     // returns the smallest duplicate id)
+     private void insertEntryIfAbsent(final T key, final int value) {
++        if (this.valueToIdKeys.length == 0) return; // CookiePaper - No lookup table for small palettes
+         final int hash = System.identityHashCode(key);
+ 
+         final T[] keys = this.valueToIdKeys;
+diff --git a/net/minecraft/util/ZeroBitStorage.java b/net/minecraft/util/ZeroBitStorage.java
+index 50bf80cb232f35cf91c0948a6a21731a95533857..2123fdb5cfc1f4d2bef5d92eda3a182b7b5fe81a 100644
+--- a/net/minecraft/util/ZeroBitStorage.java
++++ b/net/minecraft/util/ZeroBitStorage.java
+@@ -8,6 +8,15 @@ public class ZeroBitStorage implements BitStorage {
+     public static final long[] RAW = me.titaniumtown.ArrayConstants.emptyLongArray; // Gale - JettPack - reduce array allocations
+     private final int size;
+ 
++    // CookiePaper start - It has no state besides the size, so the two sizes used by chunks need one instance each
++    private static final ZeroBitStorage BLOCKS = new ZeroBitStorage(16 * 16 * 16);
++    private static final ZeroBitStorage BIOMES = new ZeroBitStorage(4 * 4 * 4);
++
++    public static ZeroBitStorage of(final int size) {
++        return size == BLOCKS.size ? BLOCKS : size == BIOMES.size ? BIOMES : new ZeroBitStorage(size);
++    }
++    // CookiePaper end
++
+     public ZeroBitStorage(final int size) {
+         this.size = size;
+     }
+diff --git a/net/minecraft/world/level/block/state/BlockBehaviour.java b/net/minecraft/world/level/block/state/BlockBehaviour.java
+index 1c1b727a657429c576c36ff4b044178a82a23f1a..469bb060c26adc715316dee6b36ea537a2371ee3 100644
+--- a/net/minecraft/world/level/block/state/BlockBehaviour.java
++++ b/net/minecraft/world/level/block/state/BlockBehaviour.java
+@@ -508,6 +508,7 @@ public abstract class BlockBehaviour implements FeatureElement, net.caffeinemc.m
+                 shape.bounds();
+             }
+             if (neighbours) {
++                shape.shareFaces(); // CookiePaper - Share equal shapes
+                 for (final Direction direction : DIRECTIONS_CACHED) {
+                     initCaches(((ca.spottedleaf.moonrise.patches.collisions.shape.CollisionVoxelShape)shape).moonrise$getFaceShapeClamped(direction), false);
+                     initCaches(shape.getFaceShape(direction), false);
+@@ -590,11 +591,14 @@ public abstract class BlockBehaviour implements FeatureElement, net.caffeinemc.m
+         }
+ 
+         // Paper start - Perf: impl cached craft block data, lazy load to fix issue with loading at the wrong time
+-        private org.bukkit.craftbukkit.block.data.@Nullable CraftBlockData cachedBlockData;
++        private volatile org.bukkit.craftbukkit.block.data.@Nullable CraftBlockData cachedBlockData; // CookiePaper - volatile, any thread may fill it now that it is not filled at startup
+ 
+         public org.bukkit.craftbukkit.block.data.CraftBlockData asBlockData() {
+-            if (this.cachedBlockData == null) this.cachedBlockData = org.bukkit.craftbukkit.block.data.CraftBlockData.createData(this.asState());
+-            return (org.bukkit.craftbukkit.block.data.CraftBlockData) this.cachedBlockData.clone();
++            // CookiePaper start - Only create it for block states that are used
++            org.bukkit.craftbukkit.block.data.CraftBlockData data = this.cachedBlockData;
++            if (data == null) this.cachedBlockData = data = org.bukkit.craftbukkit.block.data.CraftBlockData.createData(this.asState());
++            return (org.bukkit.craftbukkit.block.data.CraftBlockData) data.clone();
++            // CookiePaper end - Only create it for block states that are used
+         }
+         // Paper end - Perf: impl cached craft block data, lazy load to fix issue with loading at the wrong time
+ 
+@@ -632,7 +636,8 @@ public abstract class BlockBehaviour implements FeatureElement, net.caffeinemc.m
+             this.shapeExceedsCube = this.cache == null || this.cache.largeCollisionShape; // Paper - moved from actual method to here
+ 
+             this.legacySolid = this.calculateSolid();
+-            this.occlusionShape = this.canOcclude ? this.owner.getOcclusionShape(this.asState()) : Shapes.empty();
++            this.occlusionShape = this.canOcclude ? VoxelShape.share(this.owner.getOcclusionShape(this.asState())) : Shapes.empty(); // CookiePaper - Share equal shapes
++            this.occlusionShape.shareFaces(); // CookiePaper - Share equal shapes, before the faces are used below
+             this.solidRender = Block.isShapeFullBlock(this.occlusionShape);
+             if (this.occlusionShape.isEmpty()) {
+                 this.occlusionShapesByFace = EMPTY_OCCLUSION_SHAPES;
+@@ -1171,7 +1176,7 @@ public abstract class BlockBehaviour implements FeatureElement, net.caffeinemc.m
+ 
+             private Cache(final BlockState state) {
+                 Block block = state.getBlock();
+-                this.collisionShape = block.getCollisionShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty());
++                this.collisionShape = VoxelShape.share(block.getCollisionShape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())); // CookiePaper - Share equal shapes
+                 if (!this.collisionShape.isEmpty() && state.hasOffsetFunction()) {
+                     throw new IllegalStateException(
+                         String.format(
+diff --git a/net/minecraft/world/level/chunk/ChunkAccess.java b/net/minecraft/world/level/chunk/ChunkAccess.java
+index cd67b845de2f66acb2a09e9577504c1a9e3ec435..6eed2d4c634b9b6835be8ef26231557e997347d7 100644
+--- a/net/minecraft/world/level/chunk/ChunkAccess.java
++++ b/net/minecraft/world/level/chunk/ChunkAccess.java
+@@ -167,7 +167,11 @@ public abstract class ChunkAccess implements LightChunk, StructureAccess, BiomeR
+         this.chunkPos = chunkPos; this.coordinateKey = ChunkPos.pack(this.locX, this.locZ); // Paper - cache long key
+         this.upgradeData = upgradeData;
+         this.levelHeightAccessor = levelHeightAccessor;
+-        this.sections = new LevelChunkSection[levelHeightAccessor.getSectionsCount()];
++        // CookiePaper start - An imposter stays as long as its full chunk: share the array instead of creating 24 empty sections that nothing reads
++        this.sections = sections != null && (Object)this instanceof ImposterProtoChunk && sections.length == levelHeightAccessor.getSectionsCount()
++            ? sections
++            : new LevelChunkSection[levelHeightAccessor.getSectionsCount()];
++        // CookiePaper end
+         this.inhabitedTime = inhabitedTime;
+         this.postProcessing = new ShortList[levelHeightAccessor.getSectionsCount()];
+         this.blendingData = blendingData;
+diff --git a/net/minecraft/world/level/chunk/ImposterProtoChunk.java b/net/minecraft/world/level/chunk/ImposterProtoChunk.java
+index 75499e774a386602241e97b27fb8eea59f294aaf..18615eb4f9a073b043d217a7ef9898cabc3f1654 100644
+--- a/net/minecraft/world/level/chunk/ImposterProtoChunk.java
++++ b/net/minecraft/world/level/chunk/ImposterProtoChunk.java
+@@ -32,7 +32,7 @@ public class ImposterProtoChunk extends ProtoChunk implements ca.spottedleaf.moo
+     private final boolean allowWrites;
+ 
+     public ImposterProtoChunk(final LevelChunk wrapped, final boolean allowWrites) {
+-        super(wrapped.getPos(), UpgradeData.EMPTY, wrapped.levelHeightAccessor, wrapped.getLevel().palettedContainerFactory(), wrapped.getBlendingData());
++        super(wrapped.getPos(), UpgradeData.EMPTY, wrapped.getSections(), new net.minecraft.world.ticks.ProtoChunkTicks<>(), new net.minecraft.world.ticks.ProtoChunkTicks<>(), wrapped.levelHeightAccessor, wrapped.getLevel().palettedContainerFactory(), wrapped.getBlendingData()); // CookiePaper - Use the sections of the wrapped chunk
+         this.wrapped = wrapped;
+         this.allowWrites = allowWrites;
+     }
+diff --git a/net/minecraft/world/level/chunk/PalettedContainer.java b/net/minecraft/world/level/chunk/PalettedContainer.java
+index e7c3651ace8ec99efb36647cf88d99e8a86a0c2e..96d62821627e81cb219801a9c824d9e0e272a0c8 100644
+--- a/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -160,7 +160,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         }
+ 
+         BitStorage storage = dataConfiguration.bitsInMemory() == 0
+-            ? new ZeroBitStorage(this.strategy.entryCount())
++            ? ZeroBitStorage.of(this.strategy.entryCount())
+             : new SimpleBitStorage(dataConfiguration.bitsInMemory(), this.strategy.entryCount());
+         Palette<T> palette = dataConfiguration.createPalette(this.strategy, List.of());
+         return new PalettedContainer.Data<>(dataConfiguration, storage, palette);
+@@ -330,7 +330,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         Palette<T> palette;
+         if (storedConfiguration.bitsInMemory() == 0) {
+             palette = storedConfiguration.createPalette(strategy, paletteEntries);
+-            storage = new ZeroBitStorage(entryCount);
++            storage = ZeroBitStorage.of(entryCount);
+         } else {
+             Optional<LongStream> dataOpt = discData.storage();
+             if (dataOpt.isEmpty()) {
+@@ -366,7 +366,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+     private static final boolean DEBUG_PACKING = false;
+     private static <T> void validate(List<T> palette, long[] data, int bits,
+                                      BitStorage againstStorage, Palette<T> againstPalette) {
+-        BitStorage storage = data == null ? new ZeroBitStorage(againstStorage.getSize()) :
++        BitStorage storage = data == null ? ZeroBitStorage.of(againstStorage.getSize()) :
+             new SimpleBitStorage(bits, againstStorage.getSize(), data);
+ 
+         for (int i = 0; i < storage.getSize(); ++i) {
+diff --git a/net/minecraft/world/phys/shapes/VoxelShape.java b/net/minecraft/world/phys/shapes/VoxelShape.java
+index cbf479b7337a78b9980926b8ba984c4546bf9c3d..a0c2d645375b571ccfda59ffd6186b1918beae4a 100644
+--- a/net/minecraft/world/phys/shapes/VoxelShape.java
++++ b/net/minecraft/world/phys/shapes/VoxelShape.java
+@@ -820,6 +820,64 @@ public abstract class VoxelShape implements ca.spottedleaf.moonrise.patches.coll
+         // Paper end - optimise collisions
+     }
+ 
++    // CookiePaper start - Block states share equal shapes instead of keeping about 170000 copies of a few thousand
++    private record Geometry(
++        Class<?> type, ca.spottedleaf.moonrise.patches.collisions.shape.CachedShapeData data, double[] x, double[] y, double[] z, double offsetX, double offsetY, double offsetZ
++    ) {
++        @Override
++        public boolean equals(final Object obj) {
++            return obj instanceof Geometry other
++                && this.type == other.type
++                && this.data.sizeX() == other.data.sizeX() && this.data.sizeY() == other.data.sizeY() && this.data.sizeZ() == other.data.sizeZ()
++                && java.util.Arrays.equals(this.data.voxelSet(), other.data.voxelSet())
++                && java.util.Arrays.equals(this.x, other.x) && java.util.Arrays.equals(this.y, other.y) && java.util.Arrays.equals(this.z, other.z)
++                && Double.doubleToLongBits(this.offsetX) == Double.doubleToLongBits(other.offsetX)
++                && Double.doubleToLongBits(this.offsetY) == Double.doubleToLongBits(other.offsetY)
++                && Double.doubleToLongBits(this.offsetZ) == Double.doubleToLongBits(other.offsetZ);
++        }
++
++        @Override
++        public int hashCode() {
++            int hash = java.util.Arrays.hashCode(this.data.voxelSet());
++            hash = 31 * hash + java.util.Arrays.hashCode(this.x);
++            hash = 31 * hash + java.util.Arrays.hashCode(this.y);
++            hash = 31 * hash + java.util.Arrays.hashCode(this.z);
++            hash = 31 * hash + Double.hashCode(this.offsetX) + 7 * Double.hashCode(this.offsetY) + 13 * Double.hashCode(this.offsetZ);
++            return hash;
++        }
++    }
++
++    private static final java.util.concurrent.ConcurrentHashMap<Geometry, VoxelShape> SHARED = new java.util.concurrent.ConcurrentHashMap<>();
++
++    /** Only for shapes that block states keep forever: whatever is passed here is never released. */
++    public static VoxelShape share(final VoxelShape shape) {
++        if (shape == Shapes.block() || shape == Shapes.empty()) {
++            return shape;
++        }
++        final VoxelShape first = SHARED.putIfAbsent(
++            new Geometry(shape.getClass(), shape.cachedShapeData, shape.rootCoordinatesX, shape.rootCoordinatesY, shape.rootCoordinatesZ, shape.offsetX, shape.offsetY, shape.offsetZ),
++            shape
++        );
++        return first == null ? shape : first;
++    }
++
++    private boolean sharedFaces;
++
++    /** Fills both face caches with shared shapes. */
++    public final void shareFaces() {
++        if (this.sharedFaces || this.isEmpty() || this == Shapes.block()) {
++            return;
++        }
++        for (final Direction direction : Direction.values()) {
++            final VoxelShape clamped = share(this.moonrise$getFaceShapeClamped(direction));
++            this.faceShapeClampedCache[direction.ordinal()] = clamped;
++            final VoxelShape face = share(this.getFaceShape(direction));
++            this.faces[direction.ordinal()] = face;
++        }
++        this.sharedFaces = true;
++    }
++    // CookiePaper end - Block states share equal shapes
++
+     public VoxelShape getFaceShape(final Direction direction) {
+         if (!this.isEmpty() && this != Shapes.block()) {
+             if (this.faces != null) {
+diff --git a/net/minecraft/world/ticks/LevelChunkTicks.java b/net/minecraft/world/ticks/LevelChunkTicks.java
+index 88eb48034d8022600dc08b4dcf6162bbdd8c6d33..67703abdb7882e6e90bf3cb74eb9c94aea8c625e 100644
+--- a/net/minecraft/world/ticks/LevelChunkTicks.java
++++ b/net/minecraft/world/ticks/LevelChunkTicks.java
+@@ -50,11 +50,22 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+ 
+     public LevelChunkTicks(final List<SavedTick<T>> pendingTicks) {
+         this.pendingTicks = pendingTicks;
++        this.pendingNotIndexed = !pendingTicks.isEmpty(); // CookiePaper - Index pending ticks on first use
++    }
++
++    // CookiePaper start - Index pending ticks on first use, most loaded chunks are never close enough to a player to run them
++    private boolean pendingNotIndexed;
+ 
+-        for (SavedTick<T> pendingTick : pendingTicks) {
+-            this.ticksPerPosition.add(ScheduledTick.probe(pendingTick.type(), pendingTick.pos()));
++    private Set<ScheduledTick<?>> ticksPerPosition() {
++        if (this.pendingNotIndexed) {
++            this.pendingNotIndexed = false;
++            for (SavedTick<T> pendingTick : this.pendingTicks) {
++                this.ticksPerPosition.add(ScheduledTick.probe(pendingTick.type(), pendingTick.pos()));
++            }
+         }
++        return this.ticksPerPosition;
+     }
++    // CookiePaper end
+ 
+     public void setOnTickAdded(final @Nullable BiConsumer<LevelChunkTicks<T>, ScheduledTick<T>> onTickAdded) {
+         this.onTickAdded = onTickAdded;
+@@ -67,7 +78,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+     public @Nullable ScheduledTick<T> poll() {
+         ScheduledTick<T> result = this.tickQueue.poll();
+         if (result != null) {
+-            this.ticksPerPosition.remove(result); this.dirty = true; // Paper - rewrite chunk system
++            this.ticksPerPosition().remove(result); this.dirty = true; // Paper - rewrite chunk system
+         }
+ 
+         return result;
+@@ -75,7 +86,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+ 
+     @Override
+     public void schedule(final ScheduledTick<T> tick) {
+-        if (this.ticksPerPosition.add(tick)) {
++        if (this.ticksPerPosition().add(tick)) {
+             this.scheduleUnchecked(tick); this.dirty = true; // Paper - rewrite chunk system
+         }
+     }
+@@ -89,7 +100,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+ 
+     @Override
+     public boolean hasScheduledTick(final BlockPos pos, final T type) {
+-        return this.ticksPerPosition.contains(ScheduledTick.probe(type, pos));
++        return this.ticksPerPosition().contains(ScheduledTick.probe(type, pos));
+     }
+ 
+     public void removeIf(final Predicate<ScheduledTick<T>> test) {
+@@ -99,7 +110,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+             ScheduledTick<T> tick = iterator.next();
+             if (test.test(tick)) {
+                 iterator.remove(); this.dirty = true; // Paper - rewrite chunk system
+-                this.ticksPerPosition.remove(tick);
++                this.ticksPerPosition().remove(tick);
+             }
+         }
+     }
+@@ -133,6 +144,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+ 
+     public void unpack(final long currentTick) {
+         if (this.pendingTicks != null) {
++            this.ticksPerPosition(); // CookiePaper - Index pending ticks on first use
+             this.lastSaved = currentTick; // Paper - rewrite chunk system
+             int subTickBase = -this.pendingTicks.size();
+ 

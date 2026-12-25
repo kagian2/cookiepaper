@@ -1,0 +1,309 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:43:58 +0200
+Subject: [PATCH] CookiePaper - Skip sleeping block entities, send the locator
+ bar once per tick, less work per tick
+
+Sleeping block entities are left out of the tick loop through an index instead of being visited every tick. Locator bar updates are collected
+and sent once per tick. The search for chunks to spawn mobs in stops early when nobody can cause natural spawns. Plain texts sent to many
+players are encoded once (ComponentEncodeCache in the outer repository). The lag flag is recomputed once per second.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/network/chat/ComponentSerialization.java b/net/minecraft/network/chat/ComponentSerialization.java
+index a6878a5ad120d1fe322fd8c8f0a7bf1c1f8b3585..f26cfa47e5ea72fb416cca7ced3d18a608298bc8 100644
+--- a/net/minecraft/network/chat/ComponentSerialization.java
++++ b/net/minecraft/network/chat/ComponentSerialization.java
+@@ -35,9 +35,9 @@ import net.minecraft.util.GsonHelper;
+ 
+ public class ComponentSerialization {
+     public static final Codec<Component> CODEC = Codec.recursive("Component", ComponentSerialization::createCodec);
+-    public static final StreamCodec<RegistryFriendlyByteBuf, Component> STREAM_CODEC = ByteBufCodecs.fromCodecWithRegistries(CODEC);
++    public static final StreamCodec<RegistryFriendlyByteBuf, Component> STREAM_CODEC = com.cookieffa.cookiepaper.ComponentEncodeCache.wrap(ByteBufCodecs.fromCodecWithRegistries(CODEC)); // CookiePaper - reuse the bytes of text sent to many players
+     public static final StreamCodec<RegistryFriendlyByteBuf, Optional<Component>> OPTIONAL_STREAM_CODEC = STREAM_CODEC.apply(ByteBufCodecs::optional);
+-    public static final StreamCodec<RegistryFriendlyByteBuf, Component> TRUSTED_STREAM_CODEC = ByteBufCodecs.fromCodecWithRegistriesTrusted(CODEC);
++    public static final StreamCodec<RegistryFriendlyByteBuf, Component> TRUSTED_STREAM_CODEC = com.cookieffa.cookiepaper.ComponentEncodeCache.wrap(ByteBufCodecs.fromCodecWithRegistriesTrusted(CODEC)); // CookiePaper - reuse the bytes of text sent to many players
+     public static final StreamCodec<RegistryFriendlyByteBuf, Optional<Component>> TRUSTED_OPTIONAL_STREAM_CODEC = TRUSTED_STREAM_CODEC.apply(
+         ByteBufCodecs::optional
+     );
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index c540ef1ac6173e3fb39bcfcf045dca75fac0b045..a6f9076f12b7eb5ceac01cb38ad73983a5fafd4a 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1410,6 +1410,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                         io.papermc.paper.configuration.GlobalConfiguration.get().misc.catchupTicks.or(5)
+                     );
+ 
++                    if (MinecraftServer.currentTick % 20 == 0) // CookiePaper - walking the last 100 ticks once per second is enough
+                     lagging = this.getTPS5s() < org.purpurmc.purpur.PurpurConfig.laggingThreshold; // Purpur - Lagging threshold // Gale - Purpur - 5-second TPS average
+ 
+                     // adjust ticksBehind so that it is not greater-than catchup
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 0a0dad530483297ef6313cad73b41e317aff5b3d..113c319e8ecfe13173ddd77950146cb709647ca4 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -740,6 +740,19 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+     // Paper end - optimise chunk tick iteration
+ 
+     public void collectSpawningChunks(final List<LevelChunk> output) {
++        // CookiePaper start - no chunk can match when no player has a usable spawn event (natural spawning is off), skip the walk over every ticking chunk
++        boolean anySpawnEvent = false;
++        for (final ServerPlayer player : this.level.players()) {
++            final com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent event = player.playerNaturallySpawnedEvent;
++            if (event != null && !event.isCancelled()) {
++                anySpawnEvent = true;
++                break;
++            }
++        }
++        if (!anySpawnEvent) {
++            return;
++        }
++        // CookiePaper end
+         // Paper start - optimise chunk tick iteration
+         final ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.world.level.chunk.LevelChunk> tickingChunks = ((ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickServerLevel)this.level).moonrise$getPlayerTickingChunks();
+ 
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index cc305c6644af627d25d839e00cd7047cb21bb72d..d1db993cba0ddd85c6fbebd51234fed99bbaa965 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -532,6 +532,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         if (tickChunks) {
+             ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)this.level).moonrise$getPlayerChunkLoader().tick(); // Paper - rewrite chunk system
+             this.tickChunks();
++            this.level.getWaypointManager().flushMoved(); // CookiePaper - update moved waypoints once per tick
+             if (!org.dreeam.leaf.config.modules.gameplay.Knockback.useLegacyTrackerTicking) this.chunkMap.tick(); // Leaf - Use legacy tracker ticking
+         }
+ 
+@@ -688,7 +689,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         }
+ 
+         // Leaf start - Pufferfish - async mob spawning
+-        if (asyncCountMobs && !this.spawnCountPending) {
++        if (asyncCountMobs && !this.spawnCountPending && (doMobSpawning || this.level.getGameTime() % 20L == 0L)) { // CookiePaper - natural spawning is off, the counts only feed the mobcaps command and debug output
+             profiler.popPush("prepareAsyncSpawnCount");
+             if (this.asyncSpawnCostSampler == null) {
+                 this.asyncSpawnCostSampler = new NaturalSpawner.AsyncSpawnCostSampler(this.level);
+@@ -819,7 +820,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         if (!player.isRemoved()) {
+             this.chunkMap.move(player);
+             if (player.isReceivingWaypoints()) {
+-                this.level.getWaypointManager().updatePlayer(player);
++                this.level.getWaypointManager().markPlayerMoved(player); // CookiePaper - update moved waypoints once per tick
+             }
+         }
+     }
+diff --git a/net/minecraft/server/waypoints/ServerWaypointManager.java b/net/minecraft/server/waypoints/ServerWaypointManager.java
+index 6774051521794990278d5ef5cf6b3dab05d3337e..a7731c23e68b913264eab251256d0807bde37598 100644
+--- a/net/minecraft/server/waypoints/ServerWaypointManager.java
++++ b/net/minecraft/server/waypoints/ServerWaypointManager.java
+@@ -1,15 +1,10 @@
+ package net.minecraft.server.waypoints;
+ 
+ import com.google.common.collect.HashBasedTable;
+-import com.google.common.collect.ImmutableSet;
+-import com.google.common.collect.Sets;
+ import com.google.common.collect.Table;
+ import com.google.common.collect.Tables;
+-import com.google.common.collect.Sets.SetView;
+ import java.util.HashSet;
+-import java.util.Map;
+ import java.util.Set;
+-import java.util.Map.Entry;
+ import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.world.level.gamerules.GameRules;
+ import net.minecraft.world.waypoints.WaypointManager;
+@@ -46,18 +41,53 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+         if (!this.locatorBarEnabled) return; // Paper - optimize ServerWaypointManager with locator bar disabled
+         if (org.dreeam.leaf.config.modules.async.SparklyPaperParallelWorldTicking.enabled) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.level, "Cannot update waypoints off-main"); // Leaf - SparklyPaper - parallel world ticking
+         if (this.waypoints.contains(waypoint)) {
+-            Map<ServerPlayer, WaypointTransmitter.Connection> playerConnection = Tables.transpose(this.connections).row(waypoint);
+-            SetView<ServerPlayer> potentialPlayers = Sets.difference(this.players, playerConnection.keySet());
+-
+-            for (Entry<ServerPlayer, WaypointTransmitter.Connection> waypointConnection : ImmutableSet.copyOf(playerConnection.entrySet())) {
+-                this.updateConnection(waypointConnection.getKey(), waypoint, waypointConnection.getValue());
++            // CookiePaper start - no transposed table views and set copies, visit each player once
++            for (final ServerPlayer player : this.players) {
++                this.updateOrCreateConnection(player, waypoint);
+             }
++        }
++    }
+ 
+-            for (ServerPlayer player : potentialPlayers) {
+-                this.createConnection(player, waypoint);
++    // Moving entities are collected and updated once per tick, right before the entity tracker runs. A player can change
++    // position several times per tick, and every change used to compare that player with all others twice.
++    private final it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<WaypointTransmitter> movedWaypoints = new it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<>();
++    private final it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<ServerPlayer> movedPlayers = new it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<>();
++
++    public void markWaypointMoved(final WaypointTransmitter waypoint) {
++        if (this.locatorBarEnabled) this.movedWaypoints.add(waypoint);
++    }
++
++    public void markPlayerMoved(final ServerPlayer player) {
++        if (this.locatorBarEnabled) this.movedPlayers.add(player);
++    }
++
++    public void flushMoved() {
++        if (this.movedWaypoints.isEmpty() && this.movedPlayers.isEmpty()) return;
++        for (final WaypointTransmitter waypoint : this.movedWaypoints) {
++            this.updateWaypoint(waypoint);
++        }
++        if (this.locatorBarEnabled) {
++            for (final ServerPlayer player : this.movedPlayers) {
++                if (!this.players.contains(player)) continue;
++                for (final WaypointTransmitter waypoint : this.waypoints) {
++                    if (!this.movedWaypoints.contains(waypoint)) this.updateOrCreateConnection(player, waypoint); // the others were handled above
++                }
+             }
+         }
++        this.movedWaypoints.clear();
++        this.movedPlayers.clear();
++    }
++
++    private void updateOrCreateConnection(final ServerPlayer player, final WaypointTransmitter waypoint) {
++        if (player == waypoint) return;
++        final WaypointTransmitter.Connection connection = this.connections.get(player, waypoint);
++        if (connection != null) {
++            this.updateConnection(player, waypoint, connection);
++        } else {
++            this.createConnection(player, waypoint);
++        }
+     }
++    // CookiePaper end - no transposed table views and set copies, visit each player once
+ 
+     @Override
+     public void untrackWaypoint(final WaypointTransmitter waypoint) {
+@@ -65,6 +95,7 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+         this.connections.column(waypoint).forEach((player, connection) -> connection.disconnect());
+         Tables.transpose(this.connections).row(waypoint).clear();
+         this.waypoints.remove(waypoint);
++        this.movedWaypoints.remove(waypoint); // CookiePaper - update moved waypoints once per tick
+     }
+ 
+     public void addPlayer(final ServerPlayer player) {
+@@ -85,16 +116,11 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+     public void updatePlayer(final ServerPlayer player) {
+         if (!this.locatorBarEnabled) return; // Paper - optimize ServerWaypointManager with locator bar disabled
+         if (org.dreeam.leaf.config.modules.async.SparklyPaperParallelWorldTicking.enabled) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.level, "Cannot update player for waypoints off-main"); // Leaf - SparklyPaper - parallel world ticking
+-        Map<WaypointTransmitter, WaypointTransmitter.Connection> waypointConnections = this.connections.row(player);
+-        SetView<WaypointTransmitter> potentialWaypoints = Sets.difference(this.waypoints, waypointConnections.keySet());
+-
+-        for (Entry<WaypointTransmitter, WaypointTransmitter.Connection> waypointConnection : ImmutableSet.copyOf(waypointConnections.entrySet())) {
+-            this.updateConnection(player, waypointConnection.getKey(), waypointConnection.getValue());
+-        }
+-
+-        for (WaypointTransmitter waypoint : potentialWaypoints) {
+-            this.createConnection(player, waypoint);
++        // CookiePaper start - no set copies, visit each waypoint once
++        for (final WaypointTransmitter waypoint : this.waypoints) {
++            this.updateOrCreateConnection(player, waypoint);
+         }
++        // CookiePaper end - no set copies, visit each waypoint once
+     }
+ 
+     public void removePlayer(final ServerPlayer player) {
+@@ -105,6 +131,7 @@ public class ServerWaypointManager implements WaypointManager<WaypointTransmitte
+         });
+         this.untrackWaypoint(player);
+         this.players.remove(player);
++        this.movedPlayers.remove(player); // CookiePaper - update moved waypoints once per tick
+     }
+ 
+     public void breakAllConnections() {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 5522d2de3770961f4b295f2c3563c2945624d678..835f391c9b70a97149f7037d2f28b053979ace49 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -5467,11 +5467,11 @@ public abstract class Entity
+             this.levelCallback.onMove();
+             if ((!org.dreeam.leaf.config.modules.opt.OptimizeWaypoint.enabled || blockUpdated) && !this.firstTick && this.level instanceof ServerLevel serverLevel && !this.isRemoved()) { // Leaf - optimize waypoint
+                 if (this instanceof WaypointTransmitter waypoint && waypoint.isTransmittingWaypoint()) {
+-                    serverLevel.getWaypointManager().updateWaypoint(waypoint);
++                    serverLevel.getWaypointManager().markWaypointMoved(waypoint); // CookiePaper - update moved waypoints once per tick
+                 }
+ 
+                 if (this instanceof ServerPlayer player && player.isReceivingWaypoints() && player.connection != null) {
+-                    serverLevel.getWaypointManager().updatePlayer(player);
++                    serverLevel.getWaypointManager().markPlayerMoved(player); // CookiePaper - update moved waypoints once per tick
+                 }
+             }
+             // Paper start - Fix MC-44654
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 5324975538dc94868a381b1c381c88faa40631b1..06aa06699db5bf30b65976a0225939bebb6f06fd 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1595,7 +1595,11 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+ 
+         int tickedEntities = 0; // Paper - rewrite chunk system
+         // Paper start - Fix MC-117075 use removeAll
+-        for (int tickerIndex = 0; tickerIndex < this.blockEntityTickers.size(); tickerIndex++) {
++        // CookiePaper start - skip sleeping block entities without touching them
++        final org.dreeam.leaf.util.list.BlockEntityTickersList tickersList = (org.dreeam.leaf.util.list.BlockEntityTickersList) this.blockEntityTickers;
++        tickersList.indexNewEntries();
++        for (int tickerIndex = tickersList.nextAwake(0); tickerIndex >= 0; tickerIndex = tickersList.nextAwake(tickerIndex + 1)) {
++        // CookiePaper end - skip sleeping block entities without touching them
+             final TickingBlockEntity ticker = this.blockEntityTickers.get(tickerIndex);
+         // Paper end - Fix MC-117075 use removeAll
+             if (ticker.isRemoved()) {
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 9851a60140f9989fbac317db200d8484d43ee16c..cfe0bd4d355fc8cde6f7a959261a7f36ec3d0302 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -600,7 +600,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         return this.level.getWorldBorder().isWithinBounds(pos)
+             && (
+                 !(this.level instanceof ServerLevel serverLevel)
+-                    || this.getFullStatus().isOrAfter(FullChunkStatus.BLOCK_TICKING) && serverLevel.areEntitiesLoaded(ChunkPos.pack(pos))
++                    || this.getFullStatus().isOrAfter(FullChunkStatus.BLOCK_TICKING) // CookiePaper - block ticking status already implies the chunk is loaded (see ServerLevel#isPositionTickingWithEntitiesLoaded), skip the chunk map lookup per block entity
+             );
+     }
+ 
+@@ -1099,6 +1099,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         public TickingBlockEntity ticker; // Leaves - private -> public
+         private BlockPos cachedPos; // Leaf - Cache tile entity position
+         private @Nullable BlockEntity blockEntityReference = null; // Leaf - Improve BlockEntity ticking isRemoved check
++        // CookiePaper start - skip sleeping block entities without touching them
++        public org.dreeam.leaf.util.list.@Nullable BlockEntityTickersList tickersList;
++        public int tickersListIndex = -1;
++
++        public boolean isAsleep() {
++            return this.ticker == net.caffeinemc.mods.lithium.common.block.entity.SleepingBlockEntity.SLEEPING_BLOCK_ENTITY_TICKER;
++        }
++        // CookiePaper end - skip sleeping block entities without touching them
+ 
+         private RebindableTickingBlockEntityWrapper(final TickingBlockEntity ticker) {
+             this.ticker = ticker;
+@@ -1120,6 +1128,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+                 blockEntityReference = null;
+             }
+             // Leaf end - Improve BlockEntity ticking isRemoved check
++            if (this.tickersList != null) this.tickersList.updateAwake(this); // CookiePaper - skip sleeping block entities without touching them
+         }
+ 
+         @Override
+diff --git a/net/minecraft/world/waypoints/WaypointTransmitter.java b/net/minecraft/world/waypoints/WaypointTransmitter.java
+index a249f2ea782dd82c6ddd5fcf22da2a3bb56e9d8b..7cc3e2622260008bf08a6d16580727f0f8b99fa0 100644
+--- a/net/minecraft/world/waypoints/WaypointTransmitter.java
++++ b/net/minecraft/world/waypoints/WaypointTransmitter.java
+@@ -20,9 +20,9 @@ public interface WaypointTransmitter extends Waypoint {
+     Waypoint.Icon waypointIcon();
+ 
+     static boolean doesSourceIgnoreReceiver(final LivingEntity source, final ServerPlayer receiver) {
+-        if (!receiver.getBukkitEntity().canSee(source.getBukkitEntity())) return true; // Paper - ignore if entity is hidden from player
++        // CookiePaper - moved the canSee check last, it is the most expensive one
+         if (receiver.isSpectator()) {
+-            return false;
++            return !receiver.getBukkitEntity().canSee(source.getBukkitEntity()); // Paper - ignore if entity is hidden from player // CookiePaper
+         } else if (!source.isSpectator() && !source.hasIndirectPassenger(receiver)) {
+             double broadcastRange = Math.min(
+                 source.getAttributeValue(Attributes.WAYPOINT_TRANSMIT_RANGE), receiver.getAttributeValue(Attributes.WAYPOINT_RECEIVE_RANGE)
+@@ -33,7 +33,8 @@ public interface WaypointTransmitter extends Waypoint {
+                 broadcastRange = configuredRange;
+             }
+             // Leaf end - Configurable locator bar max distance
+-            return source.distanceToSqr(receiver) >= Mth.square(broadcastRange); // Paper - optimize waypoint distance check by using squared distance
++            return source.distanceToSqr(receiver) >= Mth.square(broadcastRange) // Paper - optimize waypoint distance check by using squared distance
++                || !receiver.getBukkitEntity().canSee(source.getBukkitEntity()); // Paper - ignore if entity is hidden from player // CookiePaper - moved
+         } else {
+             return true;
+         }

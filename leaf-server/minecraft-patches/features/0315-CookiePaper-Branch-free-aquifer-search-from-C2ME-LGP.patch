@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:24:24 +0200
+Subject: [PATCH] CookiePaper - Branch free aquifer search (from C2ME,
+ LGPL-3.0)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/levelgen/Aquifer.java b/net/minecraft/world/level/levelgen/Aquifer.java
+index 7b53acc0c5f02bc1ae27852b36b6864baa1a72de..c93dd8102e485cb806ff57efff283bba881d7217 100644
+--- a/net/minecraft/world/level/levelgen/Aquifer.java
++++ b/net/minecraft/world/level/levelgen/Aquifer.java
+@@ -20,7 +20,6 @@ import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
+ import net.minecraft.world.level.levelgen.densityfunction.DensitySamplerSet;
+ import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
+ import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
+-import org.apache.commons.lang3.mutable.MutableDouble;
+ import org.jspecify.annotations.Nullable;
+ 
+ public interface Aquifer {
+@@ -112,6 +111,9 @@ public interface Aquifer {
+         private final PositionalRandomFactory positionalRandomFactory;
+         private final Aquifer.@Nullable FluidStatus[] aquiferCache;
+         private final long[] aquiferLocationCache;
++        private final short[] packedOffsets; // CookiePaper - C2ME - position of each center inside its grid cell
++        private int lowestFilledGridY; // CookiePaper - C2ME
++        private double barrierNoiseValue; // CookiePaper - C2ME - no MutableDouble for every block
+         private final Aquifer.FluidPicker globalFluidPicker;
+         private final DensitySampler.Bound exclusion;
+         private boolean shouldScheduleFluidUpdate;
+@@ -160,8 +162,121 @@ public interface Aquifer {
+             );
+             int skipSamplingAboveGridY = gridY(maxAdjustedSurfaceLevel + 12) - -1;
+             this.skipSamplingAboveY = fromGridY(skipSamplingAboveGridY, 11) - 1;
++            // CookiePaper start - C2ME - find centers one layer at a time, so that the search below has no branches
++            this.packedOffsets = new short[totalGridSize];
++            this.lowestFilledGridY = Math.min(maxGridY, gridY(this.skipSamplingAboveY + 1) + 1) + 1;
++            // CookiePaper end
+         }
+ 
++        // CookiePaper start - C2ME - branch free search for the 4 closest centers
++        // Blocks are visited from top to bottom, and height checks for structures stop early: only fill layers that are reached.
++        private void fillNextLayer() {
++            final int gy = --this.lowestFilledGridY;
++            final int gridSizeZ = this.gridSizeZ;
++            for (int gz = this.minGridZ; gz < this.minGridZ + gridSizeZ; gz++) {
++                for (int gx = this.minGridX; gx < this.minGridX + this.gridSizeX; gx++) {
++                    final RandomSource random = this.positionalRandomFactory.at(gx, gy, gz);
++                    final int offsetX = random.nextInt(10);
++                    final int offsetY = random.nextInt(9);
++                    final int offsetZ = random.nextInt(10);
++                    final int index = this.getIndex(gx, gy, gz);
++                    this.aquiferLocationCache[index] = BlockPos.asLong(fromGridX(gx, offsetX), fromGridY(gy, offsetY), fromGridZ(gz, offsetZ));
++                    this.packedOffsets[index] = (short)(offsetX << 8 | offsetY << 4 | offsetZ);
++                }
++            }
++        }
++
++        // The search below is ported from C2ME (Concurrent Chunk Management Engine), MixinAquiferSamplerImpl,
++        // https://github.com/RelativityMC/C2ME-fabric, Copyright (c) 2021-2026 ishland, licensed under LGPL-3.0-only.
++        // One int holds distance (12 bits) | order (4 bits) | index (16 bits). For equal distances the center that is
++        // visited last in vanilla comes first, which is what the order bits are for.
++        private int closest1;
++        private int closest2;
++        private int closest3;
++        private int closest4;
++
++        private int packCenter(final int dx, final int dy, final int dz, final int order, final int index) {
++            final int offsets = this.packedOffsets[index];
++            final int x = dx + (offsets >> 8);
++            final int y = dy + (offsets >> 4 & 15);
++            final int z = dz + (offsets & 15);
++            return x * x + y * y + z * z << 20 | order << 16 | index;
++        }
++
++        private void findClosestCenters(final int x, final int y, final int z) {
++            final int gx = gridX(x - 5);
++            final int gy = gridY(y + 1);
++            final int gz = gridZ(z - 5);
++            while (this.lowestFilledGridY > gy - 1) {
++                this.fillNextLayer();
++            }
++            final int x0 = fromGridX(gx, 0) - x;
++            final int x1 = x0 + 16;
++            final int z0 = fromGridZ(gz, 0) - z;
++            final int z1 = z0 + 16;
++            final int nextZ = this.gridSizeX;
++            final int nextY = this.gridSizeZ * this.gridSizeX;
++            int t;
++
++            int index = this.getIndex(gx, gy - 1, gz);
++            int dy = fromGridY(gy - 1, 0) - y;
++            int a0 = this.packCenter(x0, dy, z0, 11, index);
++            int a1 = this.packCenter(x1, dy, z0, 5, index + 1);
++            int a2 = this.packCenter(x0, dy, z1, 10, index + nextZ);
++            int a3 = this.packCenter(x1, dy, z1, 4, index + nextZ + 1);
++            t = Math.min(a0, a1); a1 = Math.max(a0, a1); a0 = t;
++            t = Math.min(a2, a3); a3 = Math.max(a2, a3); a2 = t;
++            t = Math.min(a0, a2); a2 = Math.max(a0, a2); a0 = t;
++            t = Math.min(a1, a3); a3 = Math.max(a1, a3); a1 = t;
++            t = Math.min(a1, a2); a2 = Math.max(a1, a2); a1 = t;
++
++            index += nextY;
++            dy += 12;
++            int b0 = this.packCenter(x0, dy, z0, 9, index);
++            int b1 = this.packCenter(x1, dy, z0, 3, index + 1);
++            int b2 = this.packCenter(x0, dy, z1, 8, index + nextZ);
++            int b3 = this.packCenter(x1, dy, z1, 2, index + nextZ + 1);
++            t = Math.min(b0, b1); b1 = Math.max(b0, b1); b0 = t;
++            t = Math.min(b2, b3); b3 = Math.max(b2, b3); b2 = t;
++            t = Math.min(b0, b2); b2 = Math.max(b0, b2); b0 = t;
++            t = Math.min(b1, b3); b3 = Math.max(b1, b3); b1 = t;
++            t = Math.min(b1, b2); b2 = Math.max(b1, b2); b1 = t;
++
++            index += nextY;
++            dy += 12;
++            int c0 = this.packCenter(x0, dy, z0, 7, index);
++            int c1 = this.packCenter(x1, dy, z0, 1, index + 1);
++            int c2 = this.packCenter(x0, dy, z1, 6, index + nextZ);
++            int c3 = this.packCenter(x1, dy, z1, 0, index + nextZ + 1);
++            t = Math.min(c0, c1); c1 = Math.max(c0, c1); c0 = t;
++            t = Math.min(c2, c3); c3 = Math.max(c2, c3); c2 = t;
++            t = Math.min(c0, c2); c2 = Math.max(c0, c2); c0 = t;
++            t = Math.min(c1, c3); c3 = Math.max(c1, c3); c1 = t;
++            t = Math.min(c1, c2); c2 = Math.max(c1, c2); c1 = t;
++
++            // the 4 smallest of two sorted groups of 4, sorted again
++            int m0 = Math.min(a0, b3);
++            int m1 = Math.min(a1, b2);
++            int m2 = Math.min(a2, b1);
++            int m3 = Math.min(a3, b0);
++            t = Math.min(m0, m2); m2 = Math.max(m0, m2); m0 = t;
++            t = Math.min(m1, m3); m3 = Math.max(m1, m3); m1 = t;
++            t = Math.min(m0, m1); m1 = Math.max(m0, m1); m0 = t;
++            t = Math.min(m2, m3); m3 = Math.max(m2, m3); m2 = t;
++
++            int r0 = Math.min(m0, c3);
++            int r1 = Math.min(m1, c2);
++            int r2 = Math.min(m2, c1);
++            int r3 = Math.min(m3, c0);
++            t = Math.min(r0, r2); r2 = Math.max(r0, r2); r0 = t;
++            t = Math.min(r1, r3); r3 = Math.max(r1, r3); r1 = t;
++            this.closest1 = Math.min(r0, r1);
++            this.closest2 = Math.max(r0, r1);
++            this.closest3 = Math.min(r2, r3);
++            this.closest4 = Math.max(r2, r3);
++        }
++        // CookiePaper end
++
+         private int surfaceLevel(final int blockX, final int blockZ) {
+             int quantizedX = QuartPos.toBlock(QuartPos.fromBlock(blockX));
+             int quantizedZ = QuartPos.toBlock(QuartPos.fromBlock(blockZ));
+@@ -220,71 +335,17 @@ public interface Aquifer {
+                 return SharedConstants.DEBUG_DISABLE_FLUID_GENERATION ? Blocks.AIR.defaultBlockState() : Blocks.LAVA.defaultBlockState();
+             }
+ 
+-            int xAnchor = gridX(blockX + -5);
+-            int yAnchor = gridY(blockY + 1);
+-            int zAnchor = gridZ(blockZ + -5);
+-            int distanceSqr1 = Integer.MAX_VALUE;
+-            int distanceSqr2 = Integer.MAX_VALUE;
+-            int distanceSqr3 = Integer.MAX_VALUE;
+-            int distanceSqr4 = Integer.MAX_VALUE;
+-            int closestIndex1 = 0;
+-            int closestIndex2 = 0;
+-            int closestIndex3 = 0;
+-            int closestIndex4 = 0;
+-
+-            for (int x1 = 0; x1 <= 1; x1++) {
+-                for (int y1 = -1; y1 <= 1; y1++) {
+-                    for (int z1 = 0; z1 <= 1; z1++) {
+-                        int spacedGridX = xAnchor + x1;
+-                        int spacedGridY = yAnchor + y1;
+-                        int spacedGridZ = zAnchor + z1;
+-                        int index = this.getIndex(spacedGridX, spacedGridY, spacedGridZ);
+-                        long existingLocation = this.aquiferLocationCache[index];
+-                        long location;
+-                        if (existingLocation != Long.MAX_VALUE) {
+-                            location = existingLocation;
+-                        } else {
+-                            RandomSource random = this.positionalRandomFactory.at(spacedGridX, spacedGridY, spacedGridZ);
+-                            location = BlockPos.asLong(
+-                                fromGridX(spacedGridX, random.nextInt(10)),
+-                                fromGridY(spacedGridY, random.nextInt(9)),
+-                                fromGridZ(spacedGridZ, random.nextInt(10))
+-                            );
+-                            this.aquiferLocationCache[index] = location;
+-                        }
+-
+-                        int dx = BlockPos.getX(location) - blockX;
+-                        int dy = BlockPos.getY(location) - blockY;
+-                        int dz = BlockPos.getZ(location) - blockZ;
+-                        int newDistance = dx * dx + dy * dy + dz * dz;
+-                        if (distanceSqr1 >= newDistance) {
+-                            closestIndex4 = closestIndex3;
+-                            closestIndex3 = closestIndex2;
+-                            closestIndex2 = closestIndex1;
+-                            closestIndex1 = index;
+-                            distanceSqr4 = distanceSqr3;
+-                            distanceSqr3 = distanceSqr2;
+-                            distanceSqr2 = distanceSqr1;
+-                            distanceSqr1 = newDistance;
+-                        } else if (distanceSqr2 >= newDistance) {
+-                            closestIndex4 = closestIndex3;
+-                            closestIndex3 = closestIndex2;
+-                            closestIndex2 = index;
+-                            distanceSqr4 = distanceSqr3;
+-                            distanceSqr3 = distanceSqr2;
+-                            distanceSqr2 = newDistance;
+-                        } else if (distanceSqr3 >= newDistance) {
+-                            closestIndex4 = closestIndex3;
+-                            closestIndex3 = index;
+-                            distanceSqr4 = distanceSqr3;
+-                            distanceSqr3 = newDistance;
+-                        } else if (distanceSqr4 >= newDistance) {
+-                            closestIndex4 = index;
+-                            distanceSqr4 = newDistance;
+-                        }
+-                    }
+-                }
+-            }
++            // CookiePaper start - C2ME - branch free search for the 4 closest centers
++            this.findClosestCenters(blockX, blockY, blockZ);
++            int distanceSqr1 = this.closest1 >> 20;
++            int distanceSqr2 = this.closest2 >> 20;
++            int distanceSqr3 = this.closest3 >> 20;
++            int distanceSqr4 = this.closest4 >> 20;
++            int closestIndex1 = this.closest1 & 0xFFFF;
++            int closestIndex2 = this.closest2 & 0xFFFF;
++            int closestIndex3 = this.closest3 & 0xFFFF;
++            int closestIndex4 = this.closest4 & 0xFFFF;
++            // CookiePaper end
+ 
+             Aquifer.FluidStatus closestStatus1 = this.getAquiferStatus(closestIndex1);
+             double similarity12 = similarity(distanceSqr1, distanceSqr2);
+@@ -305,9 +366,9 @@ public interface Aquifer {
+                     return actualFluidState;
+                 }
+ 
+-                MutableDouble barrierNoiseValue = new MutableDouble(Double.NaN);
++                this.barrierNoiseValue = Double.NaN; // CookiePaper - C2ME - no MutableDouble for every block
+                 Aquifer.FluidStatus closestStatus2 = this.getAquiferStatus(closestIndex2);
+-                double barrier12 = similarity12 * this.calculatePressure(blockX, blockY, blockZ, barrierNoiseValue, closestStatus1, closestStatus2);
++                double barrier12 = similarity12 * this.calculatePressure(blockX, blockY, blockZ, closestStatus1, closestStatus2);
+                 if (density + barrier12 > 0.0) {
+                     this.shouldScheduleFluidUpdate = false;
+                     return null;
+@@ -318,7 +379,7 @@ public interface Aquifer {
+                 if (similarity13 > 0.0) {
+                     double barrier13 = similarity12
+                         * similarity13
+-                        * this.calculatePressure(blockX, blockY, blockZ, barrierNoiseValue, closestStatus1, closestStatus3);
++                        * this.calculatePressure(blockX, blockY, blockZ, closestStatus1, closestStatus3);
+                     if (density + barrier13 > 0.0) {
+                         this.shouldScheduleFluidUpdate = false;
+                         return null;
+@@ -329,7 +390,7 @@ public interface Aquifer {
+                 if (similarity23 > 0.0) {
+                     double barrier23 = similarity12
+                         * similarity23
+-                        * this.calculatePressure(blockX, blockY, blockZ, barrierNoiseValue, closestStatus2, closestStatus3);
++                        * this.calculatePressure(blockX, blockY, blockZ, closestStatus2, closestStatus3);
+                     if (density + barrier23 > 0.0) {
+                         this.shouldScheduleFluidUpdate = false;
+                         return null;
+@@ -365,7 +426,6 @@ public interface Aquifer {
+             final int blockX,
+             final int blockY,
+             final int blockZ,
+-            final MutableDouble barrierNoiseValue,
+             final Aquifer.FluidStatus statusClosest1,
+             final Aquifer.FluidStatus statusClosest2
+         ) {
+@@ -407,10 +467,10 @@ public interface Aquifer {
+                 double amplitude = 2.0;
+                 double noiseValue;
+                 if (!(gradient < -2.0) && !(gradient > 2.0)) {
+-                    double currentNoiseValue = barrierNoiseValue.doubleValue();
++                    double currentNoiseValue = this.barrierNoiseValue; // CookiePaper - C2ME - no MutableDouble for every block
+                     if (Double.isNaN(currentNoiseValue)) {
+                         double barrierNoise = this.barrierNoise.sampleValue(blockX, blockY, blockZ);
+-                        barrierNoiseValue.setValue(barrierNoise);
++                        this.barrierNoiseValue = barrierNoise; // CookiePaper - C2ME - no MutableDouble for every block
+                         noiseValue = barrierNoise;
+                     } else {
+                         noiseValue = currentNoiseValue;

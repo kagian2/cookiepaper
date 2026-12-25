@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:29:40 +0200
+Subject: [PATCH] CookiePaper - Configurable zlib level for region files
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFileVersion.java b/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
+index 2dac66514278317deb2d6bf222888a885c0479b8..67e667c553102aff81b7cd96e8cc32e3b7c09b9b 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
+@@ -28,7 +28,7 @@ public class RegionFileVersion {
+     );
+     public static final RegionFileVersion VERSION_DEFLATE = register(
+         new RegionFileVersion(
+-            2, "deflate", in -> new FastBufferedInputStream(new InflaterInputStream(in)), out -> new BufferedOutputStream(new DeflaterOutputStream(out))
++            2, "deflate", in -> new FastBufferedInputStream(new InflaterInputStream(in)), out -> new BufferedOutputStream(deflate(out)) // CookiePaper - configurable zlib level
+         )
+     );
+     public static final RegionFileVersion VERSION_NONE = register(new RegionFileVersion(3, "none", FastBufferedInputStream::new, BufferedOutputStream::new));
+@@ -61,6 +61,25 @@ public class RegionFileVersion {
+         this.outputWrapper = outputWrapper;
+     }
+ 
++    // CookiePaper start - configurable zlib level; any level is read by every server
++    private static OutputStream deflate(final OutputStream out) {
++        final int level = org.dreeam.leaf.config.modules.misc.RegionFormatConfig.mcaCompressionLevel;
++        if (level == 6) {
++            return new DeflaterOutputStream(out);
++        }
++        return new DeflaterOutputStream(out, new java.util.zip.Deflater(level)) {
++            @Override
++            public void close() throws IOException {
++                try {
++                    super.close();
++                } finally {
++                    this.def.end(); // the stream only frees a deflater it made itself
++                }
++            }
++        };
++    }
++    // CookiePaper end - configurable zlib level
++
+     private static RegionFileVersion register(final RegionFileVersion version) {
+         VERSIONS.put(version.id, version);
+         if (version.optionName != null) {

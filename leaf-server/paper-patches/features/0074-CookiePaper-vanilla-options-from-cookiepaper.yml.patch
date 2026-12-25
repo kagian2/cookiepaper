@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:18:45 +0200
+Subject: [PATCH] CookiePaper: vanilla options from cookiepaper.yml
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
+index 39b1dc9cf75d9dfa967b4e3369ad7dbe10bc7a0e..bf9b1f7e6650fa0b1f4f72ca3a5abf93593c0dbe 100644
+--- a/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
++++ b/src/main/java/io/papermc/paper/configuration/PaperConfigurations.java
+@@ -226,6 +226,7 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
+     @Override
+     public GlobalConfiguration initializeGlobalConfiguration(final RegistryAccess registryAccess) throws ConfigurateException {
+         GlobalConfiguration configuration = super.initializeGlobalConfiguration(registryAccess);
++        com.cookieffa.cookiepaper.VanillaOptions.apply(configuration); // CookiePaper - Vanilla options
+         GlobalConfiguration.set(configuration);
+         return configuration;
+     }
+@@ -335,7 +336,7 @@ public class PaperConfigurations extends Configurations<GlobalConfiguration, Wor
+ 
+     public void reloadConfigs(MinecraftServer server) {
+         try {
+-            this.initializeGlobalConfiguration(server.registryAccess(), reloader(this.globalConfigClass, GlobalConfiguration.get()));
++            com.cookieffa.cookiepaper.VanillaOptions.apply(this.initializeGlobalConfiguration(server.registryAccess(), reloader(this.globalConfigClass, GlobalConfiguration.get()))); // CookiePaper - Vanilla options
+             this.initializeWorldDefaultsConfiguration(server.registryAccess());
+             for (ServerLevel level : server.getAllLevels()) {
+                 this.createWorldConfig(createWorldContextMap(level), reloader(this.worldConfigClass, level.paperConfig()));

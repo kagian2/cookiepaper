@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kagian2 <280785231+kagian2@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:20:53 +0200
+Subject: [PATCH] CookiePaper: continue world migration after 30 seconds
+ instead of waiting for the console
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/world/migration/WorldFolderMigration.java b/src/main/java/io/papermc/paper/world/migration/WorldFolderMigration.java
+index 4889a18fba60c2b018b80792ce809a349319a18a..b182dea4d48697339e720cc9ef31e289145ee1d9 100644
+--- a/src/main/java/io/papermc/paper/world/migration/WorldFolderMigration.java
++++ b/src/main/java/io/papermc/paper/world/migration/WorldFolderMigration.java
+@@ -76,38 +76,19 @@ public final class WorldFolderMigration {
+         LOGGER.warn("If you do not have a backup: interrupt the server now. Use Ctrl+C, your panel kill function, etc.");
+         LOGGER.warn("Extra files in migrated legacy world folders may be moved, and migrated legacy folders may be deleted."); // Leaf - Forge-like startup world migration
+         LOGGER.warn("=====================================================");
+-        //LOGGER.warn("Continuing in 30 seconds..."); // Leaf - Forge-like startup world migration
++        // CookiePaper start - Continue after 30 seconds like Paper, the console prompt often missed the answer and blocked hosts without a console
+         if (DISABLE_MIGRATION_DELAY) {
+-            // Leaf start - Forge-like startup world migration
+-            LOGGER.warn("Migration confirmation disabled by system property.");
+-            LOGGER.info("Continuing with startup world migration.");
++            LOGGER.warn("Migration delay disabled by system property.");
+             return;
+         }
+-
+-        LOGGER.warn("Type 'confirm' to continue with startup world migration, or 'cancel' to stop the server.");
+-
++        LOGGER.warn("Continuing in 30 seconds...");
+         try {
+-            final java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+-            while (true) {
+-                final String line = reader.readLine();
+-                if (line == null) {
+-                    LOGGER.warn("World migration is still waiting for confirmation. Type 'confirm' to continue, or 'cancel' to stop the server.");
+-                    continue;
+-                }
+-
+-                switch (line.trim().toLowerCase(java.util.Locale.ROOT)) {
+-                    case "confirm" -> {
+-                        LOGGER.info("Continuing with startup world migration.");
+-                        return;
+-                    }
+-                    case "cancel" -> throw new RuntimeException("World migration cancelled by console input.");
+-                    default -> LOGGER.warn("Invalid migration response. Type 'confirm' to continue, or 'cancel' to stop the server.");
+-                }
+-            }
+-        } catch (final IOException ex) {
+-            throw new RuntimeException("Failed to read world migration confirmation from console", ex);
++            Thread.sleep(java.time.Duration.ofSeconds(30));
++        } catch (final InterruptedException ex) {
++            Thread.currentThread().interrupt();
++            throw new RuntimeException("Interrupted while waiting to start the world migration", ex);
+         }
+-        // Leaf end - Forge-like startup world migration
++        // CookiePaper end - Continue after 30 seconds like Paper
+     }
+ 
+     private static MigrationMode classifyStartupMigration(final WorldMigrationContext context) {
